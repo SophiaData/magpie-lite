@@ -106,7 +106,7 @@ DARWINVER = $(shell echo $(VERSION) | sed -E 's/^v//; s/[^0-9.].*//')
 release-darwin:
 	@rm -rf dist/magpie.app
 	@mkdir -p dist/magpie.app/Contents/MacOS dist/magpie.app/Contents/Resources
-	@go build -tags "$(TAGS)" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie.app/Contents/MacOS/magpie .
+	@go build -tags "$(TAGS) $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie.app/Contents/MacOS/magpie .
 	@cp build/darwin/magpie.icns dist/magpie.app/Contents/Resources/magpie.icns
 	@cp build/darwin/Assets.car dist/magpie.app/Contents/Resources/Assets.car
 	@sed 's/@VERSION@/$(or $(DARWINVER),0.0.0)/' build/darwin/Info.plist > dist/magpie.app/Contents/Info.plist
