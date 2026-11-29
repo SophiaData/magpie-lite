@@ -175,7 +175,17 @@ func LatestStable(ctx context.Context) (*Release, error) {
 	return latestFrom(ctx, u.String(), "")
 }
 
+// isForkFeed matches the official release manifest with optional language
+// and channel query parameters.
+func isForkFeed(feed string) bool {
+	base, _, _ := strings.Cut(feed, "?")
+	return base == forkFeed
+}
+
 func latestAt(ctx context.Context, feed, lang string) (*Release, error) {
+	if isForkFeed(feed) {
+		return latestFrom(ctx, feed, lang)
+	}
 	if githubOnly() {
 		return githubLatest(ctx, lang)
 	}
@@ -206,7 +216,15 @@ func latestFrom(ctx context.Context, feed, lang string) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := source.Do(client, req)
+	fromFork := isForkFeed(feed)
+	var res *http.Response
+	if fromFork {
+		// The fork trusts the hashes in this manifest, so fetch it from
+		// GitHub itself. A download mirror can still serve the binary.
+		res, err = client.Do(req)
+	} else {
+		res, err = source.Do(client, req)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -221,8 +239,10 @@ func latestFrom(ctx context.Context, feed, lang string) (*Release, error) {
 	if parse(r.Version) == nil {
 		return nil, fmt.Errorf("update feed: no version")
 	}
-	if err := r.verify(); err != nil {
-		return nil, fmt.Errorf("update feed: %w", err)
+	if !fromFork || r.Signed != nil {
+		if err := r.verify(); err != nil {
+			return nil, fmt.Errorf("update feed: %w", err)
+		}
 	}
 	r.Notes = InLang(r.Notes, lang)
 	r.githubAddresses()
