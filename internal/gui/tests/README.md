@@ -7,6 +7,14 @@ Chromium and WebKit. It covers hooks, service, both and pure pages, with
 and without reads, in the sidebar and replacing a built-in page. All APIs
 are fixtures; no plugin host or local service runs.
 
+`routing-shared-groups.test.cjs` renders actual Handler trace fixtures for
+#7221's four groups, whose Review group shares all its models with earlier
+siblings, and a nested rule through Outer → Review → Inner. It checks all
+four headings, exactly nine model rows, the chosen shared members' folds,
+and nested ancestors at 1100px and 420px in all five languages on Chromium
+and WebKit. The APIs are isolated; `ARTIFACT_DIR` retains Chinese screenshots
+from both engines and widths.
+
 `agent-details-ready.test.cjs` holds the first settings read and the lazy
 Long conversations module on the main window's Agents → Details path. It
 checks a complete first and warm opening without a final height jump in all
@@ -174,6 +182,20 @@ node --test --test-concurrency=1 internal/gui/tests/gateway-caller-keys.test.cjs
 ```
 
 ## Other Browser Regressions
+
+`artifact-install.test.cjs` checks navigation preload with the real
+artifact service worker and a loopback server that records request headers.
+In Chromium a viewer reload and a live iframe refresh each use their preload
+once (#8060), a failed frame stays a failed navigation, and only the app's
+window gets the offline page. A run of the worker with no navigation preload
+checks that it leaves every navigation to the browser.
+
+`site-import-gmicloud.test.cjs` selects GMI Cloud in the site's English,
+Chinese and Japanese link builders, then clicks through to the real import
+preview in Chromium and WebKit at wide and narrow widths. It checks the
+preset, key and models handed to magpie, its name and loaded icon, and that
+the key is not displayed. Only the landing page's automatic external-app
+handoff is suppressed; every resource comes from local site files.
 
 `artifacts-page.test.cjs` checks Work › Artifacts (docs/subsystems/artifacts.md):
 its button after Library's and gone with the Library off, a row per
@@ -566,6 +588,14 @@ with no kind explain the moved or kept model and the configured effort,
 including an effort-only pick with no model replacement. Chromium and WebKit, English,
 Chinese, Traditional Chinese, Japanese and German; all APIs are faked.
 Run with `node --test internal/gui/tests/desktop-subagent-model.test.cjs`.
+
+`agy-subagent-model.test.cjs` checks Antigravity CLI's subagent model as the
+opened row's Subagents line (Pi's and Kimi Code's line, model alone, never a
+square): unset it says agy's own Gemini models run only where magpie serves
+them, a pick posts `subagent` with the model's id and Default posts "", no
+line when agy is off magpie, and the Routing page's moved and kept stories.
+No click scrolls and nothing has a coloured left border, in every language,
+Chromium and WebKit, at 1100px and 420px.
 
 `claude-subagent-tag.test.cjs` checks the Routing page's tag on a Claude Code
 subagent's turn, Desktop's and a terminal's, which has no kind but a

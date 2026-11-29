@@ -405,6 +405,15 @@ neither does a Codex request whose parent was only matched by its prompt
 (`parentMatched`), since that match is a guess. Verification:
 `routing-session-title.test.cjs`.
 
+The stage's agent node names the reasoning effort after its model
+(aodlaodl261224 on X): the level its request was last sent at (the last
+try's `effort`), else the one the agent asked for (`effort`), with
+`effortNote`'s line (who asked for it, or a group's fixed level and what
+was asked) under the pointer. A long model name is cut short first and the
+level stays whole; a node standing for several folders, or for another
+computer, shows none, and a request with no level shows only its model.
+Verification: `routing-stage-effort.test.cjs`.
+
 A By session head reads as its title (flandern1211_58540 on Discord: a
 folder and an id told nothing): the agent, then the session's title on one
 line (whitespace folded), then its folder in a quieter `.dir`; with no title
@@ -1317,6 +1326,26 @@ distro's listing as call sources alone (`wslT3Agy`, entries marked
 Verification: `TestAgySessions`, `TestAgyTitleLater`, `TestAgyGrows`,
 `TestAgyTranscript`, `TestAgyFolder`, `TestAgyRowOnly`, on conversations agy 1.3.5 and 1.4.7
 wrote in a sandbox.
+
+A request's details in Usage › Requests read what was said in an agy call
+from its step (`agyContent` in
+[`content_agy.go`](../../internal/sessions/content_agy.go), wodtroz on X):
+the input is what came after the call step before it (the user's words, the
+tools' results), the output the step's own thinking, words and tool calls,
+a step agy wrote again read as written last. agy sends no session header,
+so a gateway row names no conversation; `/api/usage/requests/content` takes
+its counts (`in`, `out`, `cache_read`, `cache_write`) and `FindAgyStep`
+finds the one step whose counts are the row's and that began in the window
+usage's matcher pairs them in (`AgyStepLongest`, held to `agyStepLongest`
+by `TestAgyStepWindowIsTheMatchers`); two such steps, or none, say no
+session was named. The conversation found is shown as the row's Session ID.
+`ContentAgents` lists the agents whose files say what was said in a call
+(Claude Code, Claude Desktop, Codex, Qoder, Qoder CN, agy); another agent's
+row names them, from that list, and points to the Sessions page when its
+whole conversations are read there (`HasTranscript`). Nothing here is part
+of the call cache or of rowSource, so the request cache keeps its key.
+Verification: `TestContentOfAgy`, `TestFindAgyStep`, `TestContentOfQoder`,
+`TestUsageRequestContentAgy`, `usage-ledger-content.test.cjs`.
 
 The Antigravity desktop app's stable and Insiders stores are read by
 [`antigravity_app.go`](../../internal/sessions/antigravity_app.go):

@@ -196,6 +196,10 @@ func codexNoAccount() bool {
 var others = []*Agent{
 	{ID: "magpie", Name: "magpie", Icon: "magpie", UA: []string{"magpie"}},
 	{ID: "curl", Name: "curl", Icon: "curl", UA: []string{"curl"}},
+	// LobeHub reaches the gateway as a provider it was pointed at, with no
+	// config magpie sets up. Its User-Agent names it, `lobehub/<version>`;
+	// drawn with its logo on the Routing and Usage pages.
+	{ID: "lobehub", Name: "LobeHub", Icon: "lobehub-color", UA: []string{"lobehub"}},
 	// FlowDown (wiki.qaq.flow) and Bob (com.hezongyidev.Bob) set no
 	// User-Agent of their own: FlowDown's sources have none, and Bob's
 	// requests go out through the system's networking, which names the
@@ -215,6 +219,11 @@ var others = []*Agent{
 	// its own ("kimi-code-desktop/…", jiabubu on Discord). Its icon is the
 	// app's own, from KimiCode-1.2.1-win-x64.exe's build/icon.ico.
 	{ID: "kimi-code-desktop", Name: "Kimi Code Desktop", Icon: "kimi-code-desktop", UA: []string{"kimi-code-desktop"}},
+	// Kettu (kettu.sh) runs the user's own `codex app-server` with its name
+	// as clientInfo, which Codex makes its originator and User-Agent
+	// ("Kettu/0.169.0 (...)"), so its Codex turns are Kettu's and were drawn
+	// as the cube. Its icon is the app's own build/icon.png, inside an SVG.
+	{ID: "kettu", Name: "Kettu", Icon: "kettu-color", UA: []string{"kettu"}},
 	// Raft (slock's raft-computer) runs Pi in each of its agents' folders;
 	// Sessions lists those as Raft's (internal/sessions/raft.go), while
 	// their requests say "pi (…)" and are Pi's
@@ -721,8 +730,9 @@ func magpieProviderJSONAt(shape, catalog, gw string) any {
 			}
 			// without it OpenCode doesn't know when to compact, and a
 			// group's context (magpie group set … context=) never reaches
-			// it; an output of 0 is OpenCode's own default
-			if m.Context > 0 {
+			// it; keep a known output even with no known window. OpenCode 1
+			// requires both sizes, with 0 its own unknown-window default.
+			if m.Context > 0 || m.Output > 0 {
 				e["limit"] = openCodeLimit(m)
 			}
 			if openCodeReasons(m) {
@@ -1900,6 +1910,8 @@ func piLikeKeyed(at place, id, name, dir string, key func() string) *Agent {
 			return extension()
 		}
 		a.Fields = append(a.Fields, piSubagentField(at, id, dir, path, writeSub, dropSub, options))
+		// and the level it runs them at, whatever model they are on
+		a.Fields = append(a.Fields, piSubagentEffortField(at, id, dir, path))
 		// the protocol it asks magpie's models on (pi_protocol.go)
 		a.Fields = append(a.Fields, piProtocolField(at, modelsPath, writeMagpie, viaExt))
 	}

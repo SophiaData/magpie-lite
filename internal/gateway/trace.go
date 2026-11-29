@@ -98,8 +98,9 @@ type Route struct {
 	// the request carries, the only one it went to (#1099): Routing says
 	// so, not that it is the only one on for the model (#2639)
 	Compaction string `json:"compaction,omitempty"`
-	// Subagent is a Codex or Claude Desktop subagent's request put on
-	// the model set for its subagents, or kept on the one asked for and why
+	// Subagent is a Codex, Claude Desktop or Antigravity CLI subagent's
+	// request put on the model set for its subagents, or kept on the one
+	// asked for and why
 	Subagent *SubagentPick `json:"subagent,omitempty"`
 	// Moved: the request was served on another model than Model names,
 	// by one of magpie's stand-ins, and why (ModelMove); nil when it went
@@ -289,13 +290,19 @@ type NestedRule struct {
 // groupRef is the trace's g, with its models ms.
 func groupRef(g provider.Group, ms []provider.Member) *GroupRef {
 	ref := &GroupRef{ID: g.ID, Ref: g.Ref(), Name: g.Name, Routing: g.Routing, Affinity: g.Affinity, Auto: g.Auto, Sink: sinks(g.Sinks(), g.Routing)}
-	seen := map[string]bool{}
+	// Shared places keep groups with no model unique to them in the trace
+	places := slices.Clone(ms)
 	for _, m := range ms {
 		ref.Members = append(ref.Members, m.Spelled())
 		if m.Fast {
 			ref.Fast = append(ref.Fast, ref.Members[len(ref.Members)-1])
 		}
 		ref.Via = append(ref.Via, strings.Join(m.Groups(), ">"))
+		places = append(places, m.Also...)
+	}
+	slices.SortStableFunc(places, func(a, b provider.Member) int { return a.At - b.At })
+	seen := map[string]bool{}
+	for _, m := range places {
 		in := g.ID
 		for _, v := range m.Via {
 			if !seen[v.ID] {
@@ -581,8 +588,11 @@ type Try struct {
 	Gone bool `json:"gone,omitempty"`
 	// Earlier: the last try, its allowance run out, whose error the agent
 	// wasn't told: it got the first failure before it that wasn't an
-	// allowance's (Discord, waroy). Whether a try went on is the next
-	// try in Tries, which is appended only as it is asked (#2281)
+	// allowance's (Discord, waroy). Or a member left out as too small,
+	// asked as the last resort, that failed otherwise than as too small:
+	// the agent got the failure that had it asked (#7367). Whether a try
+	// went on is the next try in Tries, which is appended only as it is
+	// asked (#2281)
 	Earlier bool `json:"earlier,omitempty"`
 	// errType: the kind of error the failure's body named (Usage.ErrType),
 	// kept for the one told in place of a later try's (Earlier), so the

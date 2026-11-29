@@ -3194,6 +3194,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			askedEffort = effort
 		}
 	}
+	// Antigravity CLI's subagents and swarm workers, which name only agy's
+	// own Gemini models, on the model set for them (songlairui on X)
+	if subagent == nil {
+		subagent = agySubagentPick(r, agent, from, call.Model, asked)
+	}
 	if subagent.Moved() {
 		call.Model, asked = subagent.Asked, subagent.To
 	}
@@ -3839,7 +3844,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// the rule's member first, over whoever answered last, as a turn
 		// begins; within it, whoever answered last stays while it is of
 		// the rule's member, the member's others behind it (#1946)
-		cands, pl = ruleOver(hit, ms, cands, pl, aff)
+		cands, pl = ruleOver(hit, ms, cands, pl, aff, nil)
 	}
 	// the groups in the group as the rule's has them: a model it shares
 	// with a group ahead of it is its, for its rules (#2361)
@@ -4051,6 +4056,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// the key or subscription account the last try went to (#557)
 	providerKeyID, providerKeyName, providerAccount := "", "", ""
 	var other *Try                          // the first failure that wasn't an allowance run out
+	var resort *Try                         // the failure that had the members roomy left out asked after all
 	var forbade []forbidden                 // the plain 403s and 5xx rested so far (forbiddenAlike)
 	sameRefusal := false                    // the last try's 5xx was a mate's word for word: the request's
 	autoReset := resetFirst != nil          // a Codex or Claude reset looked at, once a request
@@ -6158,14 +6164,22 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// the body is read for why last, once the try is known to have
 		// failed: a reply held whole that passed is the whole reply, and
 		// failure over a 24MB one held its client past its timeout
-		if last && len(small) > 0 && pin == "" && other == nil && hw.failed() && !hw.passing && !hw.turnedAway && !hw.refused && !outgrew &&
-			(try.Fail == failQuota || try.Fail == failCredit || slices.Contains([]string{failQuota, failCredit}, failure(hw.code(), hw.errBody()))) {
-			// every one with room is out of its allowance: those roomy
-			// left out as too small for the request are asked after all,
-			// those not resting, for the agent to be told to compact
-			// rather than to wait for an allowance hours away (Kai on
-			// Discord: Claude's two accounts spent, its Fallback a Codex
-			// model of 272K). This one rests, as one before the last does
+		if last && len(small) > 0 && pin == "" && (other == nil || upstreamDown(other.Status, []byte(other.Error))) && hw.failed() && !hw.passing && !hw.turnedAway && !hw.refused && !outgrew &&
+			(try.Fail == failQuota || try.Fail == failCredit ||
+				slices.Contains([]string{failQuota, failCredit}, failure(hw.code(), hw.errBody())) ||
+				upstreamDown(hw.code(), hw.errBody())) {
+			// every one with room is out of its allowance, or its upstream
+			// failed the request before any of it went (a 503, #7367):
+			// those roomy left out as too small for the request are asked
+			// after all, those not resting, for the agent to be told to
+			// compact rather than to wait for an allowance hours away (Kai
+			// on Discord: Claude's two accounts spent, its Fallback a
+			// Codex model of 272K), or to end the turn on the upstream's
+			// error with the narrower member never asked (sunburst89757:
+			// an ordered group's wide member answered 503, the request
+			// fit no other member, and the 8k fallback never received it).
+			// The first failure stays the trace's first try, the cause.
+			// This one rests, as one before the last does
 			var next []candidate
 			var nextW []Weighed
 			for k, x := range small {
@@ -6181,6 +6195,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			}
 			small = nil
 			if len(next) > 0 {
+				resort = other
+				if resort == nil {
+					resort = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
+				}
 				rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
 				try.Fail, try.Rest = rest.Why, &rest
 				s.trace.update(tr, func(t *Route) {
@@ -6247,6 +6265,20 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// same (#1425). The account isn't at fault, and doesn't rest
 			call.Status = turnedAwayStatus
 			failTo(w, kept, from, call.Status, call.Error)
+		} else if resort != nil && !hw.passing && hw.code() >= 400 && !outgrew && hw.code() != http.StatusRequestEntityTooLarge && !overflowed(hw.code(), wordsOf(hw.errBody())) {
+			// the members left out as too small, asked as the last resort,
+			// failed otherwise than as too small for the request: a shorter
+			// one wouldn't be answered either, and the agent is told the
+			// failure that had them asked, the cause, as it would have been
+			// without them (#7367: an outage's 503, not the narrower
+			// member's own 500 or 401; a spent allowance's 429, not a
+			// signed-out fallback's 401 an agent takes for its own sign-in)
+			try.Fail, try.Earlier = failureOf(c, hw.code(), hw.errBody()), true
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			call.Status, call.Error, call.Usage.ErrType = resort.Status, resort.Error, resort.errType
+			s.trace.update(tr, func(t *Route) { t.Fail = toldFail(resort) })
+			failTo(w, kept, from, call.Status, call.Error)
+			break
 		} else if f := failure(call.Status, []byte(call.Error)); other != nil && !hw.passing && call.Status >= 400 && (f == failQuota || f == failCredit) {
 			// the last one left is out of its allowance, but one before it
 			// failed otherwise: the agent is told that one's error, not
@@ -7029,6 +7061,13 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 			// DeepSeek route hides the refusal behind a 422 "Endpoint
 			// is unavailable."; other OpenCode models keep their blocks.
 			body = withoutDeferredTools(body)
+		}
+		if declaresDeferred(p, to) {
+			// a plugin's provider, unless its config hook says its
+			// upstream loads them in place (#7350): Devin's plugin writes
+			// the tools into its vendor's prompt, where the placeholder
+			// was a tool to call and a tool_reference said nothing
+			body = withToolsDeclared(body)
 		}
 		body = thinkingOffAsTaken(body, path)
 		body = samplingAsTaken(body, path)
@@ -12279,6 +12318,15 @@ func streamError(w http.ResponseWriter, proto provider.Protocol, model string, s
 // failure as failOther, which rests the account a moment at most
 // (vendorOverloaded); it is never a rest's Why.
 const failOverloaded = "overloaded"
+
+// upstreamDown says a try failed as its upstream's own fault before any
+// of the reply went: a 5xx that says nothing of quota or credit, an
+// overflow or a proxy (#7367). It is not the request's fault, so a member
+// left out as too small for the request is asked after it (roomy's last
+// resort).
+func upstreamDown(status int, body []byte) bool {
+	return status >= 500 && failure(status, body) == failOther
+}
 
 // toldFail says why the failure o, told the agent in a later try's
 // place, failed, as the Routing page words it: the vendor overloaded
