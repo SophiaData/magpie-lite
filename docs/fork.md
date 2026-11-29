@@ -20,7 +20,10 @@ one diff to carry to the next upstream version.
   `notes.json` from `releases/latest/download` of this repository (`Feed`,
   `NotesFeed`, `ReleasePage`), and `AutoUpdateDisabled` keeps automatic
   checks, downloads and restarts off: `magpie update` and Settings' Check
-  are the ways an update happens.
+  are the ways an update happens. All download source settings read the
+  fork's default manifest over HTTPS from GitHub. Downloads are checked
+  against the SHA-256 in that manifest. A supplied release signature is
+  also verified.
 - **No partners.** The partner list is not offered at all rather than
   switched off: `partnersSource` answers none whatever the environment
   says, so no list is fetched and the add sheet has no

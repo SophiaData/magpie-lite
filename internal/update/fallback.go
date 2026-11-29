@@ -37,9 +37,11 @@ const releaseRepo = Repo
 // the check for the client's ten minutes. A var for tests.
 var feedWait = 20 * time.Second
 
-// siteFeed is the default feed: this build's newest release carries it.
-// A var for tests.
-var siteFeed = feedAsset + "feed.json"
+// forkFeed is the canonical update manifest attached to the fork's Latest release.
+const forkFeed = feedAsset + "feed.json"
+
+// siteFeed is the default feed. A var for tests.
+var siteFeed = forkFeed
 
 // maxSmall bounds SHA256SUMS and its signature.
 const maxSmall = 1 << 20
