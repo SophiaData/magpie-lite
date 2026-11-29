@@ -588,6 +588,10 @@ func TestResetsIn(t *testing.T) {
 		`{"error":{"resets_at":999000}}`:                                                     0,
 		`{"error":{"message":"quota"}}`:                                                      0,
 		`not json`:                                                                           0,
+		// a stream's error frame, kept as its error object alone
+		`{"message":"豆包工作：本月额度已用完","type":"doubao_quota","status":429,"resets_at":1003600}`: time.Hour,
+		`{"message":"quota","resets_in_seconds":90}`:                                        90 * time.Second,
+		`{"message":"quota","resets_at":999000}`:                                            0,
 	} {
 		if got := resetsIn([]byte(body), now); got != want {
 			t.Errorf("%s: %v, want %v", body, got, want)
@@ -827,11 +831,7 @@ func TestCodexPoolSaysTheClientsVersion(t *testing.T) {
 		t.Fatalf("status %d: %s (User-Agent %q, version %q)", rec.Code, rec.Body.String(), uas, vers)
 	}
 	for i := range uas {
-		// at least as new as the client, and the two headers agree: a
-		// version another test's request already got the pool to say is
-		// no worse, and is what the backend serves
-		v, _, _ := strings.Cut(strings.TrimPrefix(uas[i], "codex_cli_rs/"), " ")
-		if !strings.HasPrefix(uas[i], "codex_cli_rs/") || older(v, "0.199.0") || vers[i] != v {
+		if !strings.HasPrefix(uas[i], "codex_cli_rs/0.199.0 (") || vers[i] != "0.199.0" {
 			t.Errorf("request %d: User-Agent %q, version %q", i, uas[i], vers[i])
 		}
 	}

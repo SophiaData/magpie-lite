@@ -12,6 +12,15 @@ endif
 VERSION ?= $(or $(shell git describe --tags --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9._+-'),dev)
 LDFLAGS  = -s -w -X main.version=$(VERSION)
 TAGS     = production
+# Tags every build of the binary takes. grpcnotrace: sigstore's Rekor v2
+# client links gRPC, whose request tracing (golang.org/x/net/trace) renders
+# its /debug pages with html/template. A reachable template Execute calls
+# reflect's MethodByName with a name the linker can't know, so it keeps
+# every exported method of every type it can reach. Without it (and with
+# protobuf v1.36.12) the CLI is about 7.7MB smaller; the GUI's Wails
+# bindings still reach such a call. magpie never runs gRPC, and nothing
+# serves the /debug pages the tracing registers (lean_test.go).
+LEAN     = grpcnotrace
 TARGETS  = darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64 android/arm64
 
 # The GUI links the platform webview through cgo, so it is built natively.
@@ -32,7 +41,7 @@ ifeq ($(shell go env GOOS),android)
   TAGS = nogui
 endif
 
-.PHONY: assets-pack conpty-pair build-release build cli install test test-ui app icons release release-cli release-windows release-linux clean dev dev-once release-darwin
+.PHONY: assets-pack conpty-pair build-release build cli install test test-ui app icons release release-cli release-windows release-linux clean dev dev-once
 
 # A release build embeds the UI's files as one zip instead of the tree
 # (internal/gui/assets_packed.go): a Windows or Linux download is the raw
@@ -54,16 +63,16 @@ conpty-pair:
 OVERLAY = F=$$(sh build/darwin/footprint-overlay.sh .overlay) || exit 1;
 
 build:
-	$(OVERLAY) go build $$F -tags "$(TAGS)" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
+	$(OVERLAY) go build $$F -tags "$(TAGS) $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
 
 cli:
-	$(OVERLAY) CGO_ENABLED=0 go build $$F -tags nogui -trimpath -ldflags="$(LDFLAGS)" -o magpie .
+	$(OVERLAY) CGO_ENABLED=0 go build $$F -tags "nogui $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
 
 build-release: assets-pack
-	$(OVERLAY) go build $$F -tags "$(TAGS) packedassets" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
+	$(OVERLAY) go build $$F -tags "$(TAGS) packedassets $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
 
 install:
-	go install -tags "$(TAGS)" -trimpath -ldflags="$(LDFLAGS)" .
+	go install -tags "$(TAGS) $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" .
 
 test:
 	go vet -tags "$(TAGS)" ./... && go test -tags "$(TAGS)" ./...
@@ -88,35 +97,6 @@ app: build-release
 	@cp THIRD_PARTY_NOTICES magpie.app/Contents/Resources/THIRD_PARTY_NOTICES
 	@sed 's/@VERSION@/$(VERSION)/' build/darwin/Info.plist > magpie.app/Contents/Info.plist
 	@echo "  magpie.app"
-
-# macOS desktop release: bundle, ad-hoc sign, a zip for AppAsset(), and a
-# dmg for manual installs. Ad-hoc signing verifies integrity only; it does
-# not identify a developer or team, and the app is not notarized, so first
-# launch may need Gatekeeper approval.
-DARWINVER = $(shell echo $(VERSION) | sed -E 's/^v//; s/[^0-9.].*//')
-release-darwin:
-	@rm -rf dist/magpie.app
-	@mkdir -p dist/magpie.app/Contents/MacOS dist/magpie.app/Contents/Resources
-	@go build -tags "$(TAGS)" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie.app/Contents/MacOS/magpie .
-	@cp build/darwin/magpie.icns dist/magpie.app/Contents/Resources/magpie.icns
-	@cp build/darwin/Assets.car dist/magpie.app/Contents/Resources/Assets.car
-	@sed 's/@VERSION@/$(or $(DARWINVER),0.0.0)/' build/darwin/Info.plist > dist/magpie.app/Contents/Info.plist
-	@codesign --force --deep --sign - --timestamp=none dist/magpie.app
-	@codesign --verify --deep --strict dist/magpie.app
-	@ditto -c -k --sequesterRsrc --keepParent dist/magpie.app dist/magpie-darwin-$(shell go env GOARCH).zip
-	@rm -rf dist/magpie-rw.dmg dist/magpie-mnt && mkdir -p dist/magpie-mnt
-	@hdiutil create -size 4g -fs HFS+ -volname "magpie $(or $(DARWINVER),0.0.0)" -ov -type UDIF dist/magpie-rw.dmg
-	@hdiutil attach -nobrowse -readwrite -mountpoint dist/magpie-mnt dist/magpie-rw.dmg
-	@ditto dist/magpie.app dist/magpie-mnt/magpie.app
-	@codesign --verify --deep --strict dist/magpie-mnt/magpie.app
-	@ln -s /Applications dist/magpie-mnt/Applications
-	@cp build/darwin/magpie.icns dist/magpie-mnt/.VolumeIcon.icns
-	@SetFile -c icnC -a C dist/magpie-mnt || echo "  (no SetFile: the dmg keeps the plain disk icon)"
-	@sync
-	@for i in 1 2 3 4 5; do hdiutil detach dist/magpie-mnt 2>/dev/null && exit 0; sleep 2; done; hdiutil detach -force dist/magpie-mnt
-	@rm -f dist/magpie-darwin-$(shell go env GOARCH).dmg
-	@hdiutil convert dist/magpie-rw.dmg -format UDZO -o dist/magpie-darwin-$(shell go env GOARCH).dmg
-	@rm -rf dist/magpie-rw.dmg dist/magpie-mnt
 
 icons:
 	@go run build/icon/gen.go tray internal/gui/tray.png
@@ -154,7 +134,7 @@ release-cli: assets-pack conpty-pair
 	@$(OVERLAY) for t in $(TARGETS); do \
 		os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=.exe; \
 		echo "  $$os/$$arch (cli)"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $$F -tags "nogui packedassets conptypair" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-cli-$$os-$$arch$$ext . || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $$F -tags "nogui packedassets conptypair $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-cli-$$os-$$arch$$ext . || exit 1; \
 	done
 
 # The desktop app for Windows: the system WebView2 needs no cgo, so both
@@ -174,7 +154,7 @@ release-windows: assets-pack conpty-pair
 	@for arch in amd64 arm64; do \
 		echo "  windows/$$arch (app)"; \
 		CGO_ENABLED=0 GOOS=windows GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags="-s -w" -o internal/update/launcher-$$arch.com ./internal/update/launcher || exit 1; \
-		CGO_ENABLED=0 GOOS=windows GOARCH=$$arch go build -tags production,comlauncher,packedassets,conptypair -trimpath -ldflags="$(LDFLAGS) -H windowsgui" -o dist/magpie-windows-$$arch.exe . || exit 1; \
+		CGO_ENABLED=0 GOOS=windows GOARCH=$$arch go build -tags production,comlauncher,packedassets,conptypair,$(LEAN) -trimpath -ldflags="$(LDFLAGS) -H windowsgui" -o dist/magpie-windows-$$arch.exe . || exit 1; \
 	done; rm -f rsrc_windows_*.syso internal/update/launcher-*.com
 
 # The desktop app for Linux links GTK 3 and WebKitGTK 4.1 through cgo, so it
@@ -182,7 +162,7 @@ release-windows: assets-pack conpty-pair
 release-linux: assets-pack
 	@mkdir -p dist
 	@echo "  linux/$(shell go env GOARCH) (app)"
-	@go build -tags "$(TAGS) packedassets" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-linux-$(shell go env GOARCH) .
+	@go build -tags "$(TAGS) packedassets $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-linux-$(shell go env GOARCH) .
 
 clean:
 	rm -rf magpie magpie.exe magpie.app dist .overlay internal/gui/assets.zip rsrc_windows_*.syso internal/update/launcher-*.com internal/conptypair/amd64 internal/conptypair/arm64
