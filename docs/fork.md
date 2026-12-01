@@ -22,8 +22,19 @@ one diff to carry to the next upstream version.
   checks, downloads and restarts off: `magpie update` and Settings' Check
   are the ways an update happens. All download source settings read the
   fork's default manifest over HTTPS from GitHub. Downloads are checked
-  against the SHA-256 in that manifest. A supplied release signature is
-  also verified.
+  against the SHA-256 in that manifest, and a release is installed only when
+  its `SHA256SUMS` carry a signature that verifies against this fork's key
+  (`signingKey` in `internal/update/signed.go`). The private half is this
+  repository's `UPDATE_SIGNING_KEY` secret and nowhere else: the release
+  workflow signs the checksums with it and publishes `SHA256SUMS`,
+  `SHA256SUMS.sig`, and the same pair inside `feed.json` (`signed`). From the
+  next release on, every release of this fork is above upstream's
+  `firstAttested`, so each file is also attested by this repository's release
+  workflow and checked against it (`internal/update/attest.go`); releases up
+  to v0.4.25 carry neither a signature nor an attestation. A build still
+  holding upstream's key refuses these releases, so the first install of a
+  fork-key build is by hand: the `dmg` on macOS, the matching binary on
+  Windows and Linux.
 - **No partners.** The partner list is not offered at all rather than
   switched off: `partnersSource` answers none whatever the environment
   says, so no list is fetched and the add sheet has no

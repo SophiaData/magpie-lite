@@ -20,6 +20,10 @@ on:
 permissions:
   contents: write
   actions: read
+  # for the build provenance below: the run's OIDC token, and the right to
+  # store the attestation
+  id-token: write
+  attestations: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -37,6 +41,12 @@ jobs:
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
+          # The build attestation names only main and v* tags, so a release
+          # from any other ref would carry files no updater accepts.
+          if [[ "$GITHUB_REF" != refs/tags/* && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "a release runs from a v* tag or main, not $GITHUB_REF" >&2
+            exit 1
+          fi
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG="$GITHUB_REF_NAME"
             VERSION="${TAG#v}"
@@ -317,6 +327,81 @@ jobs:
           open("dist/notes.json", "w", encoding="utf-8").write(
               json.dumps({"releases": releases}, ensure_ascii=False, indent=1))
           PY
+
+      # magpie installs only a release whose SHA256SUMS this signature
+      # vouches for (internal/update/signed.go): the feed carries both, and
+      # the public key is built into the binary (signingKey). The signed text
+      # is the line "magpie release <version>" and SHA256SUMS, so a signature
+      # is good for one version only. SHA256SUMS.sig is the signature in
+      # base64. The private key is the UPDATE_SIGNING_KEY secret of this
+      # repository and nowhere else.
+      - name: Checksums and signature
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::UPDATE_SIGNING_KEY is not set: an unsigned release would be refused by every updater"
+            exit 1
+          fi
+          # The expected key is the one the binary is built with, read from the
+          # source rather than copied here, so the two cannot drift apart.
+          want=$(sed -n 's/^var signingKey = "\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/internal/update/signed.go")
+          if [ -z "$want" ]; then
+            echo "::error::internal/update/signed.go has no signingKey line to compare the secret with"
+            exit 1
+          fi
+          cd dist
+          # The two manifests are the feed's own files, not the release's: the
+          # feed names the binaries, and SHA256SUMS names the same bytes.
+          files=()
+          for f in *; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              feed.json|notes.json|SHA256SUMS|SHA256SUMS.sig) continue ;;
+            esac
+            files+=("$f")
+          done
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::nothing to checksum in dist"; exit 1; }
+          sha256sum -- "${files[@]}" > SHA256SUMS
+          umask 077
+          key="$RUNNER_TEMP/update-key.pem"
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+          trap 'rm -f "$key"' EXIT
+          pub=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64)
+          if [ "$pub" != "$want" ]; then
+            echo "::error::UPDATE_SIGNING_KEY is not the key internal/update/signed.go trusts"
+            exit 1
+          fi
+          msg="$RUNNER_TEMP/signed-msg"
+          { printf 'magpie release %s\n' "$VERSION"; cat SHA256SUMS; } > "$msg"
+          openssl pkeyutl -sign -inkey "$key" -rawin -in "$msg" -out "$RUNNER_TEMP/sig.bin"
+          openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/pub.pem"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in "$msg" -sigfile "$RUNNER_TEMP/sig.bin"
+          base64 < "$RUNNER_TEMP/sig.bin" | tr -d '\n' > SHA256SUMS.sig
+          echo >> SHA256SUMS.sig
+          # The feed hands the updater the signed list and the signature.
+          python3 - <<'PY'
+          import json
+          feed = json.load(open("feed.json", encoding="utf-8"))
+          feed["signed"] = {
+              "sums": open("SHA256SUMS", encoding="utf-8").read(),
+              "sig": open("SHA256SUMS.sig", encoding="utf-8").read().strip(),
+          }
+          open("feed.json", "w", encoding="utf-8").write(
+              json.dumps(feed, ensure_ascii=False, indent=1))
+          PY
+          ls -la SHA256SUMS SHA256SUMS.sig
+
+      # SLSA build provenance, signed through Sigstore with this run's own
+      # GitHub identity and no key of ours: anyone checks a download with
+      #   gh attestation verify <file> -R SophiaData/magpie-lite
+      # It says this workflow run of this repository handled exactly these
+      # bytes. The updater keeps its own ed25519 check, which works offline.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
 
       - name: Test passed on this commit
         run: |
