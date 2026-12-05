@@ -199,6 +199,9 @@ type fieldJSON struct {
 	Unserved []unservedJSON `json:"unserved,omitempty"`
 	// Setting is a plugin agent's own setting's row (agent.Field.Setting)
 	Setting *settingJSON `json:"setting,omitempty"`
+	// Gone is the user's pick a sync took off the field, its model no
+	// longer given to the agent (agent.Field.Gone), for the row to say
+	Gone string `json:"gone,omitempty"`
 }
 
 // settingJSON is how the Settings box draws a plugin agent's own setting:
@@ -313,6 +316,11 @@ type agentJSON struct {
 	// (agent.Along), for its ask to say so first (eerttreeeert on X)
 	Runs  []string `json:"runs,omitempty"`
 	Along []string `json:"along,omitempty"`
+	// MenuIn: the agent of the many it runs whose model menu has
+	// magpie's models, the others' not (agent.Agent.MenuIn: Paseo's
+	// Claude Code); MenuOff: it has that one turned off (#9088)
+	MenuIn  string `json:"menuIn,omitempty"`
+	MenuOff bool   `json:"menuOff,omitempty"`
 	// CLIMissing: its settings are here, its CLI isn't (#843), which
 	// the row says with none of its settings offered (#2177), and Install
 	// another agent offers it again where magpie knows how
@@ -1994,6 +2002,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		writeJSON(rw, state())
 	})
 	providerRoutes(mux, w)
+	providerGroupRoutes(mux)
 	importRoutes(mux)
 	usageRoutes(mux, w)
 	callerKeyRoutes(mux)
@@ -4108,6 +4117,9 @@ func state() stateJSON {
 		}
 		if a.Runs != nil {
 			aj.Runs = agentNames(a.Runs())
+		}
+		if a.MenuIn != nil && aj.Wired {
+			aj.MenuIn, aj.MenuOff = a.MenuIn()
 		}
 		if aj.Wired {
 			aj.Along = agentNames(agent.Along(a, ranBy))

@@ -758,8 +758,14 @@ function routingPage(part) {
   const exactN = (n) => fmtN(n) == String(n) ? "" : ledNum(n);
   const count = (n) => Object.assign(el("small", "", fmtN(n)), { title: exactN(n) });
   const tokens = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n));
-  // usd is an estimate in US dollars: cents for a dollar or more, else to the tenth of a cent
-  const usd = (v) => "$" + (v >= 1 ? v.toFixed(2) : v.toFixed(3));
+  // usd is an estimate, read in US dollars and said in Settings' currency
+  // as a sum across providers is (costInYuan with none: a group's calls,
+  // or staying against moving, span providers): cents for a whole one or
+  // more, else to the tenth of a cent
+  const usd = (v) => {
+    const y = costInYuan(), n = y ? v * fx.rate : v;
+    return (y ? "¥" : "$") + (n >= 1 ? n.toFixed(2) : n.toFixed(3));
+  };
   const pct = (n) => Math.round(n) + "%";
   // an account's window as Settings' allowance display has it, how much is
   // used or how much is left, the bar filling with the same (#602)
@@ -7071,8 +7077,14 @@ function routingPage(part) {
     renderPanel();
   }
   new MutationObserver(words).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
-  // a count follows Settings' number units, the panel's "today" with it
-  document.addEventListener("magpie-costs-changed", () => { steady(renderHist); renderPanel(); });
+  // a count follows Settings' number units, the panel's "today" with it;
+  // a group's week (savingLine) follows its currency, drawn again as
+  // askSavings draws it: not under an open editor or a field in use
+  document.addEventListener("magpie-costs-changed", () => {
+    steady(renderHist);
+    renderPanel();
+    if (!gEdit && !gsec.contains(document.activeElement)) renderGroups();
+  });
 
   // ---------- routing groups ----------
   // The groups agents can pick as one model (group/<id>): the user's, and
@@ -8370,15 +8382,21 @@ function routingPage(part) {
     ["classifyPrompt", "Classifier prompt"], ["classifyImage", "Images"], ["review", "Review"], ["accounts", "Accounts", "list"], ["keys", "Gateway keys", "list"],
     ["redact", "Masking"], ["fast", "Fast", "list"], ["ultra", "Ultra", "list"], ["off", "Turned off", "list"], ["weights", "Weights"], ["effortMaps", "Reasoning maps"],
     ["family", "Family"], ["template", "Template"]];
-  // a field of a version as words; "" is not set
-  function histVal(g, k) {
-    const v = g[k];
+  // a field of a version as words; "" is not set. A list is a list of
+  // words, [] when not set: a version comes from groups/history as Go
+  // wrote it, not through groupsFrom, so a list Go leaves out when empty
+  // (omitempty: match, levels, accounts, keys…) is missing, and a
+  // version that adds or removes one is told apart item by item too
+  // (#9083, ManTouMT)
+  function histVal(g, k, list) {
+    const v = g[k], xs = Array.isArray(v) ? v : [];
     // a member by its provider and model, its own reasoning and account
     // too: the same model on two accounts is two members
     const ml = (id) => memberLabel({}, id);
-    if (k === "members" || k === "off" || k === "fast" || k === "ultra" || k === "classifierMore") return (v || []).map(ml);
+    if (k === "members" || k === "off" || k === "fast" || k === "ultra" || k === "classifierMore") return xs.map(ml);
     if (k === "classifier") return v ? ml(v) : "";
-    if (k === "rules") return (v || []).map((r) => ruleLine(r, ml));
+    if (k === "rules") return xs.filter((r) => r && typeof r === "object").map((r) => ruleLine(r, ml));
+    if (list) return xs.map(String);
     if (k === "routing") return t((GROUP_ROUTE_OPTS.find(([id]) => id === (v || "")) || ["", v])[1]);
     if (k === "affinity") return t((AFF_OPTS.find(([id]) => id === (v || "")) || ["", v])[1]);
     if (k === "sink") return g.sink ? t("On") : g.noSink ? t("Off") : "";
@@ -8391,7 +8409,7 @@ function routingPage(part) {
   function histDiff(a, b) {
     const out = [];
     for (const [k, label, list] of HIST_FIELDS) {
-      const x = histVal(a, k), y = histVal(b, k);
+      const x = histVal(a, k, list), y = histVal(b, k, list);
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
       if (list) {
         const added = y.filter((v) => !x.includes(v)), removed = x.filter((v) => !y.includes(v));
