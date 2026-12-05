@@ -27,9 +27,8 @@ import (
 
 // A release file is also checked against its GitHub build attestation
 // (ArcticLampyrid on X: a key of our own is a weaker root of trust than a
-// platform's signature). Release CI (this fork's release.yml, in
-// SophiaData/magpie-lite) attests every file with
-// actions/attest-build-provenance: a SLSA
+// platform's signature). Release CI (yetone/magpie-releases, release.yml)
+// attests every file with actions/attest-build-provenance: a SLSA
 // provenance statement, signed through Sigstore's public good instance with
 // the run's own GitHub identity, which GitHub stores and serves at
 // api.github.com/repos/<repo>/attestations/sha256:<digest>. It is a check on
@@ -45,7 +44,7 @@ import (
 //   - a certificate chained to Sigstore's Fulcio, with a signed certificate
 //     timestamp and a Rekor entry, so it was valid when it signed;
 //   - the issuer https://token.actions.githubusercontent.com, a subject of
-//     release.yml in this fork's repository on its main branch or a v* tag,
+//     release.yml in yetone/magpie-releases on its main branch or a v* tag,
 //     and that repository as the certificate's source (a workflow of
 //     another repo, or another file, is refused);
 //   - a statement whose subject is the file's digest.
@@ -89,11 +88,8 @@ import (
 // (yetone/magpie-releases 9213fbd).
 const firstAttested = "0.1.3891"
 
-// attestRepo is where the attestations are stored and what they must name:
-// this fork's repository, whose release workflow builds and attests the
-// releases this build installs. A var for tests: the recorded bundles in
-// testdata are upstream's.
-var attestRepo = "SophiaData/magpie-lite"
+// attestRepo is where the attestations are stored and what they must name.
+const attestRepo = "yetone/magpie-releases"
 
 //go:embed attest_root.json
 var attestRootJSON []byte
