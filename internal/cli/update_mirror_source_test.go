@@ -16,7 +16,7 @@ func TestUpdateMirrorSaysTheSource(t *testing.T) {
 		source, mirror string
 		want, never    string
 	}{
-		{"", "", "usemagpie.ai, and from GitHub when that fails", "GitHub alone"},
+		{"", "", "updates are downloaded from GitHub", "usemagpie.ai"},
 		{settings.UpdateSourceGitHub, "", "from GitHub alone", "usemagpie.ai"},
 		{settings.UpdateSourceGitHub, "https://mirror.example/", "through https://mirror.example/", "usemagpie.ai"},
 		{settings.UpdateSourceSite, "https://mirror.example/", "no mirror is used", "mirror.example"},
