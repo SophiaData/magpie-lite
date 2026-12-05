@@ -13,7 +13,7 @@ const selector = "#view-library input.lib-memq";
 const library = {
   dir: "/fixture/library", backups: "/fixture/backups", home: "/fixture",
   agents: [{ id: "codex", name: "Codex", icon: "", instructions: "/fixture/.codex/AGENTS.md" }],
-  instructions: { shared: "", sets: [{ id: "default", name: "", active: true, text: "" }], agents: [] },
+  instructions: { shared: "", sets: [{ id: "default", name: "", on: true, text: "" }], agents: [] },
   foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 };
 const state = {
@@ -102,6 +102,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await context.addInitScript(() => { localStorage.setItem("magpie.libTab", "memory"); });
         const page = await context.newPage();
         page.setDefaultTimeout(5000);
+        page.setDefaultNavigationTimeout(60000);
         const ranked = [], errors = [], external = [];
         const late = {};
         page.on("pageerror", (e) => errors.push(e.message));

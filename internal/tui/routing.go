@@ -68,7 +68,7 @@ func (m model) listedMembers(g provider.Group) ([]string, int) {
 	return on, len(g.Members) - len(on)
 }
 
-var routings = []string{"", provider.Ordered, provider.Rotate, provider.LeastUsed, provider.Pace, provider.Weighted, provider.FreeFirst, provider.Fastest, provider.Cheapest, provider.Drain, provider.PaceDrain, provider.FreeExpiring, provider.SmallFirst, provider.Manual}
+var routings = []string{"", provider.Ordered, provider.Rotate, provider.LeastUsed, provider.Pace, provider.Weighted, provider.FreeFirst, provider.Fastest, provider.Cheapest, provider.Drain, provider.PaceDrain, provider.FreeExpiring, provider.FreeCheapest, provider.SmallFirst, provider.Manual}
 
 func routingName(v string) string {
 	switch v {
@@ -94,6 +94,8 @@ func routingName(v string) string {
 		return tr("before expiry, one by one")
 	case provider.FreeExpiring:
 		return tr("free, soonest to expire")
+	case provider.FreeCheapest:
+		return tr("free, then cheapest")
 	case provider.SmallFirst:
 		return tr("small context first")
 	case provider.Manual:
@@ -258,8 +260,9 @@ func memberOptions(skip []string, self string) []agent.Option {
 		}
 	}
 	if self == "" || decides {
-		// those of a provider's picks, as the Routing view's picker offers
-		for _, e := range provider.OfferedDeciders(nil) {
+		// those of a provider's picks and those named already, as the
+		// Routing view's picker offers (provider.PickerDeciders)
+		for _, e := range provider.PickerDeciders() {
 			if !slices.Contains(skip, e.ID) {
 				out = append(out, agent.Option{Value: e.ID, Note: e.Name + " · " + tr("decision model")})
 			}

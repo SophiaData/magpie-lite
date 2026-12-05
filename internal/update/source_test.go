@@ -8,12 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -80,8 +78,8 @@ func TestSourceGitHubNeverAsksTheSite(t *testing.T) {
 	}
 }
 
-// GitHub only, with the file named by the site's feed (Stable reads its
-// release from the site): the download still starts at github.com.
+// GitHub only, with the file named by the site's feed (one read before
+// the source was changed): the download still starts at github.com.
 func TestSourceGitHubDownloadsAFeedFileFromGitHub(t *testing.T) {
 	w := newFallbackWorld(t, "0.1.4000")
 	_, file := liveFeed(t, w, "0.1.4000")
@@ -180,9 +178,9 @@ func TestSourceGitHubRefusesWhatIsNotSigned(t *testing.T) {
 	}
 }
 
-// A feed of MAGPIE_UPDATE_FEED and the Stable channel are the site's
-// whatever the source says; the file of a feed release that names no
-// github.com address is downloaded from where it is.
+// A feed of MAGPIE_UPDATE_FEED is asked whatever the source says; the
+// file of a feed release that names no github.com address is downloaded
+// from where it is.
 func TestSourceGitHubKeepsACustomFeed(t *testing.T) {
 	w := newFallbackWorld(t, "0.1.4000")
 	feed, _ := liveFeed(t, w, "0.1.4000")
@@ -190,57 +188,6 @@ func TestSourceGitHubKeepsACustomFeed(t *testing.T) {
 	sourceFor(t, settings.UpdateSourceGitHub)
 	if _, err := Latest(context.Background()); err != nil || feed.Load() != 1 || w.apiHits.Load() != 0 {
 		t.Fatalf("err %v, feed %d, GitHub API %d", err, feed.Load(), w.apiHits.Load())
-	}
-}
-
-type forkFeedTransport func(*http.Request) (*http.Response, error)
-
-func (f forkFeedTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func TestForkReleaseUsesPublishedFeed(t *testing.T) {
-	t.Setenv("MAGPIE_UPDATE_FEED", "")
-	previous := client
-	t.Cleanup(func() { client = previous })
-
-	const name = "magpie-windows-amd64.exe"
-	const version = "0.4.23"
-	sum := sha256.Sum256([]byte("release binary"))
-	hash := hex.EncodeToString(sum[:])
-	rel := Release{Version: version, Assets: map[string]Asset{
-		name: {URL: Site + "/releases/download/v" + version + "/" + name, SHA256: hash},
-	}}
-	serve := func(release Release) {
-		body, err := json.Marshal(release)
-		if err != nil {
-			t.Fatal(err)
-		}
-		client = &http.Client{Transport: forkFeedTransport(func(r *http.Request) (*http.Response, error) {
-			base, _, _ := strings.Cut(r.URL.String(), "?")
-			if base != feedAsset+"feed.json" || r.URL.Query().Get("lang") != "zh" {
-				return nil, fmt.Errorf("unexpected update request: %s", r.URL)
-			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
-		})}
-	}
-
-	for _, src := range []string{"", settings.UpdateSourceSite, settings.UpdateSourceGitHub} {
-		t.Run("source="+src, func(t *testing.T) {
-			sourceFor(t, src)
-			serve(rel)
-			got, err := LatestIn(context.Background(), "zh")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Version != version || got.Assets[name].SHA256 != hash {
-				t.Fatalf("version %s, checksum %q", got.Version, got.Assets[name].SHA256)
-			}
-		})
-	}
-
-	rel.Signed = &Signed{Sig: "invalid signature"}
-	serve(rel)
-	if _, err := LatestIn(context.Background(), "zh"); err == nil || !strings.Contains(err.Error(), "signature") {
-		t.Fatalf("invalid signature: got %v", err)
 	}
 }
 
