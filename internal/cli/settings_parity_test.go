@@ -550,6 +550,8 @@ var notYet = map[string]string{
 	"POST /api/page":                             W,  // providers.go
 	"POST /api/partner":                          P,  // providers.go
 	"POST /api/providers/arrange":                W,  // providers.go
+	"POST /api/providers/groups":                 W,  // provgroups.go: the Providers page's own groups, how it shows the list
+	"POST /api/providers/groups/fold":            W,  // provgroups.go: one of them folded or open
 	"POST /api/signin":                           P,  // providers.go
 	"POST /api/signin/{id}/callback":             P,  // providers.go
 	"POST /api/signin/{id}/cancel":               P,  // providers.go
@@ -605,6 +607,7 @@ var notYet = map[string]string{
 	"POST /api/uninstall/finish":                 A,  // uninstall.go
 	"GET /api/usage/checkins/off":                U,  // usage.go: the Usage page's switched-off check-ins; `magpie accounts checkin` does every account
 	"GET /api/usage/deleted/into":                U,  // usage.go
+	"GET /api/usage/groups":                      U,  // group_tokens.go: each routing group's tokens a day over two weeks, the chart on its Routing card
 	"GET /api/usage/heatmap":                     U,  // usage.go
 	"GET /api/usage/mcp":                         U,  // usage.go: the Library MCP page's calls by server
 	"GET /api/usage/quotas/history/holds":        U,  // usage.go

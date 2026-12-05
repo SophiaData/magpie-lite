@@ -740,6 +740,10 @@ type Settings struct {
 	// puts it in as it quits, and Settings' version row still offers it.
 	NoUpdatePill bool   `json:"noUpdatePill,omitempty"`
 	UpdateSkip   string `json:"updateSkip,omitempty"`
+	// NoWhatsNew keeps the release notes from opening by themselves after
+	// an update (Alex on Discord); Settings' What's new row still opens
+	// them.
+	NoWhatsNew bool `json:"noWhatsNew,omitempty"`
 	// NoAutoUpdate stops magpie asking for a newer version by itself, and
 	// so downloading one (#472): only Settings' Check, or magpie update,
 	// asks then. UpdateEvery is how often it asks otherwise, in minutes:
@@ -763,7 +767,7 @@ type Settings struct {
 	// through, its prefix put before the release's github.com URL
 	// (https://mirror.example/https://github.com/…): "" for none, which is
 	// the default — magpie names no mirror of its own. The file is still
-	// checked against the SHA-256 the release's own feed gives,
+	// checked against the SHA-256 the update feed at usemagpie.ai gives,
 	// never one from the mirror. magpie update mirror sets it.
 	UpdateMirror string `json:"updateMirror,omitempty"`
 	// UpdateChannel is which versions an update is offered: "" every
@@ -809,6 +813,16 @@ type Settings struct {
 	// for one magpie picks (gateway.videomaker). ImageGen's "off" turns it
 	// off too.
 	VideoGen string `json:"videoGen,omitempty"`
+	// SpeechToText and TextToSpeech are the models speech is turned into
+	// text with, and text read aloud with, when a request names none
+	// (Hank on Discord, as ImageGen is for images): the chat page's voice
+	// input and read-aloud, a page's dictation and tts, Quick check, and
+	// the gateway's /v1/audio/* with no model. A model's id
+	// (provider/model, group/<id>), "off", or empty for the first one a
+	// provider that is on serves (gateway.audioModel). A pick magpie can't
+	// find any more is kept and said, and the first one serves meanwhile.
+	SpeechToText string `json:"speechToText,omitempty"`
+	TextToSpeech string `json:"textToSpeech,omitempty"`
 	// ImageTimeout is how long, in minutes, a vendor is given to draw an
 	// image and send it (neighbads on X: a slow image endpoint needs more
 	// than 5): from 1 to ImageTimeoutMost, 0 for ImageTimeoutDefault.
@@ -1336,6 +1350,13 @@ type Settings struct {
 	// not in the browser, so it holds over an update (a Docker image
 	// pulled again on the same /config) and in another browser.
 	PluginPagesFolded bool `json:"pluginPagesFolded,omitempty"`
+	// ProviderGroups are the groups the user made on the Providers page to
+	// tidy a long list (#7230), each folded or open as it was left. They
+	// change how that page shows the list and nothing else: routing, the
+	// providers' ids and the order they are tried in never read them.
+	// Kept here, not in the browser, so every browser (Docker's GUI opened
+	// from several) and a new image on the same /config show them alike.
+	ProviderGroups []ProviderGroup `json:"providerGroups,omitempty"`
 	// PanelUsageHidden are the subscriptions, by provider id, that the tray
 	// panel's Allowances tab leaves out (H20 on Discord). It is what the
 	// panel shows, nothing more: routing, caps, the Usage page and the menu
@@ -1584,8 +1605,9 @@ type Settings struct {
 	// model's own: that is ModelTiers (provider.FastOffered).
 	ModelFastOffered map[string]bool `json:"modelFastOffered,omitempty"`
 	// ModelKinds is what the user said a model makes, by "<provider
-	// id>/<model id>": "image" or "video", for a provider set up with a
-	// base URL whose own model list doesn't say so (shen-joe, #1399).
+	// id>/<model id>": "image", "video", "speech" or "transcription", for
+	// a provider set up with a base URL whose own model list doesn't say
+	// so (shen-joe, #1399).
 	// Absent leaves it to the vendor's list and the model's name (see
 	// provider.SetModelKind).
 	ModelKinds map[string]string `json:"modelKinds,omitempty"`
@@ -2624,6 +2646,10 @@ var parsed struct {
 	normed bool
 }
 
+// Parse is settings.json's contents b read as Load reads them, for a
+// caller that decides by one read of the file it has checked itself.
+func Parse(b []byte) (Settings, error) { return parse(b) }
+
 // parse is settings.json's contents b read as Settings, from its last good
 // generation when b doesn't parse. Each call has a Settings of its own to
 // change: the one kept for the same bytes is cloned, never handed out.
@@ -2728,8 +2754,11 @@ func GatewayAddr() string {
 // SavedAddr is GatewayAddr with MAGPIE_ADDR left aside: the address of the
 // magpie whose settings these are, which one the variable moves (magpie-dev,
 // a sandbox) runs beside.
-func SavedAddr() string {
-	p := Shared().Port
+func SavedAddr() string { return SavedAddrOf(Shared()) }
+
+// SavedAddrOf is SavedAddr by the settings s.
+func SavedAddrOf(s Settings) string {
+	p := s.Port
 	if p == 0 || CheckPort(p) != nil {
 		p = DefaultPort
 	}
@@ -2741,6 +2770,16 @@ func SavedAddr() string {
 func Save(s Settings) error {
 	defer lockFile()()
 	return save(s, false)
+}
+
+// ProviderGroup is one of the user's groups on the Providers page: a name,
+// the providers in it by id (one provider is in one group at most), and
+// whether it is folded under its heading.
+type ProviderGroup struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Members []string `json:"members,omitempty"`
+	Folded  bool     `json:"folded,omitempty"`
 }
 
 // SessionReads is the user's answer to which agents' session files magpie
@@ -3425,6 +3464,14 @@ func saveOwn(s Settings, recording, reads bool) error {
 	s.ImageGen = strings.TrimSpace(s.ImageGen)
 	if s.ImageGen != "" && s.ImageGen != "off" && !strings.Contains(s.ImageGen, "/") {
 		return fmt.Errorf("the image generation model must be a model's id such as openai/gpt-image-2, or off, not %q", s.ImageGen)
+	}
+	for _, f := range []struct {
+		v    *string
+		what string
+	}{{&s.SpeechToText, "speech-to-text model must be a model's id such as openai/whisper-1"}, {&s.TextToSpeech, "text-to-speech model must be a model's id such as openai/gpt-4o-mini-tts"}} {
+		if *f.v = strings.TrimSpace(*f.v); *f.v != "" && *f.v != "off" && !strings.Contains(*f.v, "/") {
+			return fmt.Errorf("the %s, or off, not %q", f.what, *f.v)
+		}
 	}
 	s.VideoGen = strings.TrimSpace(s.VideoGen)
 	if s.VideoGen != "" && !strings.Contains(s.VideoGen, "/") {
