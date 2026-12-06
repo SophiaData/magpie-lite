@@ -938,7 +938,12 @@ uses as its models allow. A key that lists accounts and **no model** may use
 only the models of those accounts' providers (`access.HeldModels`, each
 `<provider>/*`): ticking only an account narrows the key to it, where it
 used to leave the key every model of every other provider (Linka on
-Discord). The list keeps an account by its stable id, kept
+Discord). Models and accounts together hold each provider apart
+(mayne_wong on X): a provider with an account picked is every model of
+it on those accounts, unless some of its models are picked, which then
+narrow it; a model picked of another provider never takes it away. A
+regular expression, or a wildcard before a model's last `/`, may name
+any provider's models, so beside one no account adds its provider. The list keeps an account by its stable id, kept
 through renames, shown by who is signed in; one gone later — a key
 rotated, an account signed out, an account of an agent that keeps no
 logins renamed — is kept as it is, matching nothing, so the key is held
@@ -1278,7 +1283,7 @@ can't drift:
 | `GET account-groups`, `POST account-groups/{action}` | named account groups |
 | `GET routing-groups`, `GET routing-groups/{id}` | the Routing page's groups and combos, as the app shows them; one by its id or `group/<id>` |
 | `POST routing-groups/create`, `POST routing-groups/update` | a group or combo made, or changed: `create` takes the editor's body (`name`, `members`, …) and is 409 for an id in use; `update` takes `id` and only the fields to change, the rest kept (`from` and a new `id` rename it, and the combos naming it follow) |
-| `POST routing-groups/{action}` | the Routing page's own: `save`, `delete` (`id` or `ids`; refused while a combo names it), `copy`, `switch`, `arrange`, `pick`, `defaults`, `template`, `share`, `import`, `show` |
+| `POST routing-groups/{action}` | the Routing page's own: `save`, `delete` (`id` or `ids`; refused while a combo names it), `copy`, `switch`, `arrange`, `pick`, `defaults`, `template`, `share`, `import`, `show`, `refind` (a found group you changed, magpie's again) |
 
 Bodies are the app's own JSON, and each is checked as the app checks it (a
 member a provider doesn't serve, an account it doesn't have, a combo of
@@ -2526,7 +2531,19 @@ each of these groups ordered by the share used.
   share of the week left divided by the hours until the week renews (at
   least 1): 60% left with 20 hours to go is 3 per hour. With two weekly
   windows that count the model (Opus's own and the general one), the lower
-  pace counts. An account with no week goes by its 5 hours. Credits in a
+  pace counts. Beside a week, the 5 hours cap what of the week can be
+  spent before they renew: what they have left, as a share of the week,
+  divided by the hours until they renew (at least 1), is the pace when it
+  is the lower. How many 5 hours a week holds is the vendor's own counts of
+  the two when it tells both in one unit, else what magpie measured from
+  its own calls in each whole window (the Usage cards' figure: cost at API
+  prices, else tokens), else 7, scaled to the windows' spans; a ratio under
+  1 or over the 5 hours a week could hold is not believed. An account 40%
+  into its week with 100 hours to go (0.6 per hour) but 12% left of its 5
+  hours renewing in 4.5 hours goes by 12 / 7 / 4.5 = 0.38, after one 50%
+  into its week with fresh 5 hours (0.5). A window of under an hour is a
+  rate cap and doesn't count here. An account with no week goes by its 5
+  hours. Credits in a
   window that expire before it renews (WorkBuddy's check-in credits) count
   as lost then: their share of the window, divided by the hours until they
   expire (at least 1), is the window's pace when it is the higher, so 70 of
@@ -3150,7 +3167,8 @@ Each subscription window there also has the Usage page's whole-window
 estimate (#2333): `holds` (`tokens`, `cost` at API list prices, `priced`)
 reckoned from magpie's own calls through the account since the window
 began, over the share used. Where it can't be told honestly, `holdsWhy`
-says why instead: `low` (under 5% used), `clock` (no reset clock), `log`
+says why instead: `low` (under 5% used), `clock` (no reset clock), `span`
+(a reset clock but no length, so no known start), `log`
 (the window began before magpie's log), `none` (nothing routed in it) or
 `credits` (a call in it may have been paid from credits). A window with
 neither is one no whole is told for: a pool, a family, money, or a card
@@ -3795,52 +3813,81 @@ magpie update --mirror https://mirror.example/
 ```
 
 No mirror is used unless you give one, and the SHA-256 every download is
-checked against still comes from the release's signed `SHA256SUMS`, never
-from the mirror.
+checked against still comes from usemagpie.ai, never from the mirror.
 
-When the feed can't be reached, the newest release is read from
-`SophiaData/magpie-lite` itself
-(`api.github.com/repos/SophiaData/magpie-lite/releases/latest`, or the
+On a network that lets github.com through and not usemagpie.ai (a company
+allow list), the app and `magpie update` need no setting: when the feed
+fails, the newest release is read from `yetone/magpie-releases` itself
+(`api.github.com/repos/yetone/magpie-releases/releases/latest`, or the
 release page's redirect when the API is rate-limited), with its
 `SHA256SUMS` and `SHA256SUMS.sig` from github.com. They go through the same
 check as the feed's: the ed25519 signature against the key built into the
 binary, the version in the signed message, each file's hash from the signed
-list. A release read this way must be signed whatever its version. This
-fork's feed is one static file whatever the channel, and a
-`MAGPIE_UPDATE_FEED` of your own doesn't fall back.
+list. A release read this way must be signed whatever its version. On
+the Stable and Daily channels it is the channel's pick as GitHub keeps
+it: `stable.json` and `daily.json` (`{"version": "0.1.N", "urgent":
+false}`) on `yetone/magpie`'s `channels` branch, which
+`.github/workflows/channels.yml` copies from the feed each hour and when
+a release is out; read through the API, then through github.com (and a
+`--mirror`). A pick that can't be read is an error, never the newest
+release. A `MAGPIE_UPDATE_FEED` of your own doesn't fall back.
 
 Settings → About → *Update source* (`"updateSource"` in settings.json,
 `magpie settings set updateSource github`, this computer's own) chooses where an
 update comes from. Automatic (empty, the default) is what is described here:
-the feed, then GitHub. `site` never goes to GitHub, for the release or for a
-file. `github` (GitHub only) reads the release from `SophiaData/magpie-lite`
-without asking the feed, and downloads files from github.com (through a
-`--mirror` when one is given, then GitHub's API route). This fork has no site
-of its own, so both read the same release; every source is held to the same
-signature and hashes (`Release.verify`).
+usemagpie.ai, then GitHub. `site` (usemagpie.ai only) never goes to GitHub,
+for the release or for a file. `github` (GitHub only) reads the release from
+`yetone/magpie-releases` without asking the feed, and downloads files from
+github.com (through a `--mirror` when one is given, then GitHub's API route);
+usemagpie.ai is not asked, on any channel (Stable's and Daily's pick come
+from GitHub's copy, above), and neither are the release notes: What's new
+reads them from GitHub's release list (at most six pages of a hundred);
+on Automatic it goes there when the site's notes fail (#8225). A
+`MAGPIE_UPDATE_FEED` of your own is never overridden. Every source
+is held to the same signature and hashes (`Release.verify`).
 
-This fork has no site and no copy on R2: its feed names each file's github.com
-address and nothing else, so a file comes from github.com, through your mirror
-when one is set (a mirror is only ever put before a github.com address).
+Release files are downloaded from usemagpie.ai's copy on Cloudflare R2
+(`usemagpie.ai/files/<tag>/<file>`). Every five minutes the site copies the
+newest release and the Stable one from GitHub into R2, which takes a file
+only with the SHA-256 the release's `SHA256SUMS` gives; the feed names R2
+only for a file it holds, and gives each file's github.com address beside it
+(`github`). When the site's copy fails, the app, `magpie update` and the
+installer go on to github.com's address, through your mirror when one is
+set (a mirror is only ever put before a github.com address). A file R2
+doesn't hold (an older release) is redirected to github.com.
 
 When github.com's download address fails (it answered 504 for every release
 file for hours on 2026-11-08) and no mirror is set, the app, `magpie update`
 and the installer download the same file through GitHub's API
-(`api.github.com/repos/SophiaData/magpie-lite/releases/assets/<id>`, asked
+(`api.github.com/repos/yetone/magpie-releases/releases/assets/<id>`, asked
 with `Accept: application/octet-stream`). The file is checked as before: the
-signed SHA-256, and the downloaded app's own signature (`sameSigner`). A mirror
-you set keeps precedence, and no API route is tried through it.
+feed's SHA-256, and on the Mac the installed app's signing team. A mirror you
+set keeps precedence, and no API route is tried through it. While the
+download address fails, usemagpie.ai's feed points each file at
+`usemagpie.ai/dl/<tag>/<file>`, which redirects to the API's address, so an
+older magpie can update too.
 
-The macOS build is ad-hoc signed, not Developer ID signed or notarised; the
-Windows and Linux builds are not signed (Windows SmartScreen may ask before the
-first run). Every build
-keeps itself current: the app
+Mac releases are signed and notarised; the Windows and Linux builds are not
+signed yet (Windows SmartScreen may ask before the first run).
+
+On the Mac an MCP server, agent or tool that magpie starts and that drives
+another app through Apple Events (AppleScript, JXA, appscript) asks under
+magpie's name: macOS shows "magpie wants access to control …" the first
+time, and Privacy & Security › Automation keeps the answer. The app is
+signed with the `com.apple.security.automation.apple-events` entitlement
+([`build/darwin/magpie.entitlements`](../build/darwin/magpie.entitlements))
+and says why in `NSAppleEventsUsageDescription`. Releases up to v0.1.5371 had
+neither, and macOS refused every such event with -1743 without asking. An
+answer of Don't Allow stays until it is turned on there, or until
+`tccutil reset AppleEvents com.yetone.magpie` makes macOS ask again.
+
+Every build keeps itself current: the app
 downloads a new version in the background and installs it when you restart
 (*Restart to Update* in the menu) or quit; `magpie update` does the same from
 a terminal. A restart first asks for a release newer than the one
 downloaded, and downloads that one before it restarts, so you land on the
 newest (unless downloads wait for a click). Every release is on
-[magpie-lite](https://github.com/SophiaData/magpie-lite/releases).
+[yetone/magpie-releases](https://github.com/yetone/magpie-releases/releases).
 
 
 ### Plugin links
@@ -3865,41 +3912,55 @@ A plugin's own page asks the same with `magpie.openPlugin(name)`
 
 ### Signed releases
 
-This fork's feed only carries a release; it is not what magpie trusts. Release
-CI in `SophiaData/magpie-lite` signs each release's `SHA256SUMS` with an
-ed25519 key and publishes the signature as `SHA256SUMS.sig` (base64) beside the
-checksums it signs. The signed text is the line `magpie release <version>`
-followed by `SHA256SUMS`, so a signature is good for one version only. The
-private key is the `UPDATE_SIGNING_KEY` secret of `SophiaData/magpie-lite`,
-nowhere else. The public key is built into magpie
-(`internal/update/signed.go`, `signingKey`).
+usemagpie.ai's feed only carries a release; it is not what magpie trusts. From
+v0.1.3862 on, release CI in `yetone/magpie-releases` signs each release's
+`SHA256SUMS` with an ed25519 key and publishes the signature as
+`SHA256SUMS.sig` (base64). The signed text is the line `magpie release
+<version>` followed by `SHA256SUMS`, so a signature is good for one version
+only. The private key is the `UPDATE_SIGNING_KEY` secret of
+`yetone/magpie-releases`, nowhere else. The public key is built into magpie
+(`internal/update/signed.go`).
 
-Every release this fork publishes is also attested: its release workflow runs
-`actions/attest-build-provenance` over the files (a SLSA provenance statement
-signed through Sigstore with the run's GitHub identity). Before downloading a
-file, the updater (`internal/update/attest.go`, sigstore-go) fetches the
-bundles for the file's signed SHA-256 from
-`api.github.com/repos/SophiaData/magpie-lite/attestations/sha256:<digest>` and
+From v0.1.3891 the release workflow also attests every file with
+`actions/attest-build-provenance` (a SLSA provenance statement signed through
+Sigstore with the run's GitHub identity). Before downloading a file of such a
+release, the updater (`internal/update/attest.go`, sigstore-go) fetches the
+bundles for the file's signed SHA-256 (from the site's copy first when the file
+comes from the site, below, else from
+`api.github.com/repos/yetone/magpie-releases/attestations/sha256:<digest>`) and
 checks them offline against the Sigstore trusted root embedded in the binary
 (`attest_root.json`, public-good instance): certificate chain, certificate
 timestamp, Rekor entry, issuer `token.actions.githubusercontent.com`, subject
-`release.yml` of `SophiaData/magpie-lite` on `main` or a `v*` tag, source
-repository `SophiaData/magpie-lite`, and the digest among the statement's
+`release.yml` of `yetone/magpie-releases` on `main` or a `v*` tag, source
+repository `yetone/magpie-releases`, and the digest among the statement's
 subjects. This is in addition to the ed25519 check, never instead of it. A
 bundle that fails, or GitHub saying it has none (404, empty list), refuses the
 file. Anything that leaves it unknown (GitHub unreachable, rate limited, 5xx,
-not JSON) does not stop the update, since the signature has held; the log says
-the file went unattested. A `MAGPIE_UPDATE_FEED` of your own skips it. The
-embedded root must be renewed (`gh attestation trusted-root`, first line) when
-Sigstore rotates its public good keys; until then a new chain fails as "not
-attested".
+not JSON, *Update source* set to the site alone and the site has none) does not stop the update,
+since the signature has held; the log says the file went unattested. A
+`MAGPIE_UPDATE_FEED` of your own skips it. The embedded root must be renewed
+(`gh attestation trusted-root`, first line) when Sigstore rotates its public
+good keys; until then a new chain fails as "not attested".
 
-There is no second copy of the bundles, and none is asked for: `siteBundlesURL`
-(`internal/update/attest.go`) answers an address only for a file whose URL is
-`<site>/files/…`, and this fork's files are github.com addresses, so the
-updater goes straight to GitHub's API. GitHub keeps the bundles with the
-release itself (not as release assets); `gh attestation verify <file> -R
-SophiaData/magpie-lite` checks a download by hand.
+The same bundles are kept on R2 (`site/files.js`, `keepBundles`): the five-minute
+cron asks that API for each file's digest of a release from v0.1.3891 on and,
+once every file has one, writes `<tag>/attestations.jsonl` (a bundle to a line),
+served at `https://usemagpie.ai/files/<tag>/attestations.jsonl` and checked with
+`gh attestation verify <file> -R yetone/magpie-releases --bundle
+attestations.jsonl`. It is not a release asset (the release's count is
+unchanged), is written only whole, and is pruned with its tag.
+
+The updater reads it for a file the feed names on the site
+(`https://usemagpie.ai/files/<tag>/<file>`), before asking GitHub's API
+(ArcticLampyrid on X). The site is only transport: its bundles go through the
+same check (embedded root, identity, the signed digest), so it can't make a bad
+one pass. A miss (a pruned tag's 302 to GitHub, which is not followed; any
+other status; no bundle in the body; the site unreachable) asks GitHub's API as
+before. A bundle from the site that fails asks GitHub's API too, and a valid one
+there holds; when that API can't be read, it is a refusal, not unknown. With
+*Update source* set to the site alone, the site's bundles are checked and
+GitHub is never asked: a miss is unknown, a failing bundle a refusal. With it
+set to GitHub, the file and its bundles come from GitHub alone.
 
 The feed hands the app that `SHA256SUMS` and signature (`signed`). The app
 checks the signature against its key, takes every file's SHA-256 from the
@@ -3907,19 +3968,34 @@ signed list, and refuses the update when the signature is missing or does not
 match, or when the feed's own hash for a file differs from the signed one.
 That holds for the Mac app, `magpie update`, the background update and the
 Windows and Linux builds alike, so a changed feed, a mirror or a proxy can no
-longer swap a file together with its hash. On the Mac the downloaded app's
-signature is verified, and its signing team compared when the installed and
-downloaded apps both name one; these builds are ad-hoc signed, so neither
-does (`sameSigner` in `internal/update/update.go`).
+longer swap a file together with its hash. On the Mac the new app's signing
+team is still checked too.
 
-Transition: every version this fork publishes is above `firstSigned`
-(v0.1.3862), so every release must be signed and attested. A build carrying
-this fork's key refuses an unsigned release; a build still carrying upstream's
-key (v0.4.25 and earlier) refuses every release of this fork, so the first
-install of a fork-key build is done by hand from a `dmg`, and every update
-after it is verified. `MAGPIE_UPDATE_FEED`, which points updates at a server
-of your own for testing, lifts the signature requirement (a signature the
-server does give is still checked).
+Transition: a magpie that has the key refuses any release at or above
+v0.1.3862 that is not signed. Releases below it were never signed, and a
+magpie older than the key (it ignores `signed`) still updates by the feed's
+SHA-256 as before, so nobody is cut off; the first update that lands on a
+signed release is trusted that way once, and every one after it is verified.
+`MAGPIE_UPDATE_FEED`, which points updates at a server of your own for
+testing, lifts the requirement (a signature the server does give is still
+checked). `install.sh` does not verify the signature: its first download is
+trusted to the site over HTTPS and the SHA-256 the site gives.
+
+### Automatic downloads
+
+The app checks for a newer version every six hours by default
+(*Settings → About → Update check interval*: 30 minutes, 1, 6 or 24
+hours). Each update is the whole app, 43 to 111 MB, and magpie releases
+many times a day, so with *Download updates automatically* on, magpie
+downloads one by itself at most once a day: the newest out when the day
+since the last download is over. A check in between only shows that a
+newer version is out, with its size, in the Version row and the header's
+Update. A release marked urgent is downloaded at once. *Check* in the
+Version row, *Download update*, *Restart to update*, and changing the
+update channel or the proxy download at once too. The time of the last
+download is kept in `update-fetched.json` beside settings.json, so a
+restart into the new version doesn't start the day over. With the switch
+off, nothing is downloaded until you click.
 
 ### Update channel
 
@@ -4855,6 +4931,13 @@ duplicate it. Attempt timings include any wait for a concurrency slot, while
 routing and retry delays remain visible as gaps inside the parent span.
 Tool execution inside the caller is outside the gateway's trace.
 
+Generation spans include `gen_ai.agent.name` with the recorded agent ID when
+it identifies a registered built-in or plugin agent or workflow (#9085).
+`magpie.agent` retains its recorded value on every span. Generic clients,
+SDKs, unknown labels and Magpie's own routing label omit the standard agent
+name. Model calls keep their existing operation name, such as `chat`.
+The standard agent name adds no metric dimension.
+
 Model-call spans also send estimated USD input, output and total costs to
 Langfuse via `langfuse.observation.cost_details`, using the same effective
 prices as Magpie's usage ledger (custom prices first, then catalog prices).
@@ -5059,6 +5142,9 @@ Accounts and sign-ins:
   (`cursor-agent about`), so a start doesn't wait for the CLIs
 - `redact.key` — the key behind the placeholders privacy masking puts in
   place of what it hides
+- `redact-sent` — where privacy masking masked each text it sent before,
+  by a keyed hash of the text and nothing of a value, so a conversation
+  goes on with the same bytes, and its vendor's cache, after a restart
 
 What magpie set on your agents:
 
@@ -5074,6 +5160,9 @@ The gateway and usage:
   page's history
 - `affinity.json` — which key or account answered each conversation, so a
   restart keeps it there while the vendor has it cached
+- `turn-rules.json` — what a smart group's rules decided for each
+  conversation (its rule, reasoning and who answered it), so a turn after a
+  restart keeps the member and reasoning its cache is under
 - `vision-cache.jsonl` — successful inline-image descriptions reused after a
   restart (0600); `vision-cache.jsonl.lock` serializes writers during handover
 - `served.json` — when each account and key last answered
