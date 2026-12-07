@@ -321,6 +321,10 @@ type agentJSON struct {
 	// Claude Code); MenuOff: it has that one turned off (#9088)
 	MenuIn  string `json:"menuIn,omitempty"`
 	MenuOff bool   `json:"menuOff,omitempty"`
+	// MenuConnect: that agent's id while it is here and not connected
+	// itself (agent.MenuNotOn), so its models answer /login until it is;
+	// the row says so and connects it (BoYanZh on Discord)
+	MenuConnect string `json:"menuConnect,omitempty"`
 	// CLIMissing: its settings are here, its CLI isn't (#843), which
 	// the row says with none of its settings offered (#2177), and Install
 	// another agent offers it again where magpie knows how
@@ -1480,10 +1484,16 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		if s.NoSavingsCard {
 			boot["noSavingsCard"] = true
 		}
-		// and the sidebar's Plugins group folded, so its pages are away
-		// from the first paint (pluginpages.js)
-		if s.PluginPagesFolded {
-			boot["pluginPagesFolded"] = true
+		if s.NoSavingsPanel {
+			boot["noSavingsPanel"] = true
+		}
+		if s.NoGroupSavings {
+			boot["noGroupSavings"] = true
+		}
+		// and the sidebar's groups folded, Plugins' among them, so their
+		// pages are away from the first paint (layout.js)
+		if f := navFolded(s); len(f) > 0 {
+			boot["navFolded"] = f
 		}
 		// and what this magpie is called (Settings' Name, else MAGPIE_NAME),
 		// which a browser tab's title names from the first paint (starballl
@@ -1503,6 +1513,9 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		// a browser tab keeps its own font choice (fonts.js)
 		if !isWeb(w) {
 			boot["uiFont"], boot["codeFont"] = s.UIFont, s.CodeFont
+			if s.FallbackFont != "" {
+				boot["fallbackFont"] = s.FallbackFont
+			}
 		}
 		// and whether this app's webview would crash on a <video> (Linux
 		// without gst-plugins-good, webkitPlaysVideo), so the pages show
@@ -2064,7 +2077,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			fail(rw, err)
 			return
 		}
-		if onFonts != nil && (!sameFont(in.UIFont, cur.UIFont) || !sameFont(in.CodeFont, cur.CodeFont)) {
+		if onFonts != nil && (!sameFont(in.UIFont, cur.UIFont) || !sameFont(in.CodeFont, cur.CodeFont) || in.FallbackFont != cur.FallbackFont) {
 			onFonts()
 		}
 		if (in.Dock != cur.Dock || in.DockWindow != cur.DockWindow || in.DockNever != cur.DockNever) && onDock != nil {
@@ -2095,14 +2108,14 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		// an update check that failed, without the proxy set just now, is
 		// tried again through it, not in six hours (#294), and marked so
 		// before this answers: the page stops asking on the old error
-		if strings.TrimSpace(in.Proxy) != strings.TrimSpace(cur.Proxy) && updates.json().State == "error" && updates.begin() {
+		if strings.TrimSpace(in.Proxy) != strings.TrimSpace(cur.Proxy) && updates.json().State == "error" && updates.beginAsked() {
 			go updates.run()
 		}
 		// another update channel: the feed is asked again on it, so the
 		// version row and the header's Update follow (a download from
 		// every version is dropped on Stable, run), unless automatic
 		// updates are off and nothing was found
-		if in.UpdateChannel != cur.UpdateChannel && (!in.NoAutoUpdate || updates.json().Latest != "") && updates.begin() {
+		if in.UpdateChannel != cur.UpdateChannel && (!in.NoAutoUpdate || updates.json().Latest != "") && updates.beginAsked() {
 			go updates.run()
 		}
 		writeJSON(rw, settingsState())
@@ -2389,15 +2402,20 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	// what the routing groups saved, shown or not: {"on"} is Routing
 	// savings everywhere (NoSavings), and On brings the small cards back
 	// too; {"card"} is the small cards alone (NoSavingsCard), which their
-	// × turns off and leaves the Routing groups page's panel be (chen, 12-05)
+	// × turns off and leaves the Routing groups page's panel be (chen, 12-05);
+	// {"panel"} is that panel alone (NoSavingsPanel), its Hide (chen, 12-06),
+	// and On brings it back as well; {"groups"} is the line under each
+	// group's Tokens row (NoGroupSavings, chen, 12-07), with a row of its
+	// own, and On brings it back too: On shows everything Off hid
+	// (OnurBennm on X)
 	mux.HandleFunc("POST /api/settings/savings", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On, Card *bool }
+		var in struct{ On, Card, Panel, Groups *bool }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			fail(rw, err)
 			return
 		}
-		if in.On == nil && in.Card == nil {
-			http.Error(rw, `send "on" or "card"`, http.StatusBadRequest)
+		if in.On == nil && in.Card == nil && in.Panel == nil && in.Groups == nil {
+			http.Error(rw, `send "on", "card", "panel" or "groups"`, http.StatusBadRequest)
 			return
 		}
 		s, err := settings.LoadChecked()
@@ -2408,11 +2426,17 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		if in.On != nil {
 			s.NoSavings = !*in.On
 			if *in.On {
-				s.NoSavingsCard = false
+				s.NoSavingsCard, s.NoSavingsPanel, s.NoGroupSavings = false, false, false
 			}
 		}
 		if in.Card != nil {
 			s.NoSavingsCard = !*in.Card
+		}
+		if in.Panel != nil {
+			s.NoSavingsPanel = !*in.Panel
+		}
+		if in.Groups != nil {
+			s.NoGroupSavings = !*in.Groups
 		}
 		if err := settings.Save(s); err != nil {
 			fail(rw, err)
@@ -4065,6 +4089,21 @@ func agentNames(as []*agent.Agent) []string {
 	return out
 }
 
+// menuConnect keeps a row's MenuConnect only while that agent is here and
+// not connected, as agent.MenuNotOn judges it, from the Wired its own row
+// was read with rather than reading its config again on every poll
+func menuConnect(rows []agentJSON) {
+	wired := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		wired[r.ID] = r.Wired
+	}
+	for i, r := range rows {
+		if on, here := wired[r.MenuConnect]; !here || on {
+			rows[i].MenuConnect = ""
+		}
+	}
+}
+
 // withLinked adds to s's notice what the change to a switched in the
 // agents linked to it (agent.Linked: Orca with the Codex it runs)
 func withLinked(s *stateJSON, l agent.Linked) {
@@ -4138,6 +4177,7 @@ func state() stateJSON {
 		}
 		if a.MenuIn != nil && aj.Wired {
 			aj.MenuIn, aj.MenuOff = a.MenuIn()
+			aj.MenuConnect = agent.MenuOfHere(a) // kept below only if that one isn't connected
 		}
 		if aj.Wired {
 			aj.Along = agentNames(agent.Along(a, ranBy))
@@ -4209,6 +4249,7 @@ func state() stateJSON {
 		}
 		s.Agents = append(s.Agents, aj)
 	}
+	menuConnect(s.Agents)
 	if ps, err := profile.Load(); err == nil {
 		for _, n := range profile.Names(ps) {
 			pj := profileJSON{Name: n, Summary: profile.Summary(ps[n]), Agents: profile.DetailsIn(ps[n], all), InUse: profile.InUse(ps[n], detected, now)}
