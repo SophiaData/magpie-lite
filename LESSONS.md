@@ -502,25 +502,8 @@ next start does with it.
   midnight to see the red before fixing it.
 - Seen 2× (2026-10-15, 2026-12-03).
 
-**A test never swaps time.Local: the code it tests takes its zone from a
-variable of its own.**
-- 4028687b8 (11-12) set time.Local to +08:00 in
-  TestMemorySearchDatesInLocalTime. Every time.Now reads time.Local, so
-  the swap raced an http conn goroutine an earlier test had left
-  finishing, and main's Test run at 727e23637 went red on macOS -race.
-  af212c945 gave memoryStamp a memoryZone variable and moved the
-  saved-zone check into memory, where the clock is already a variable.
-- #2949 (TestHeldClock) and #4360 (testenv.Zone's cleanup) are the same
-  race and still open. testenv.Zone waits for its own stand-ins only, not
-  for whatever another test left running.
-- 12-07: 4a49c29217 added TestHistoryDaysInTheZoneSet to internal/gateway
-  with testenv.Zone, where a request's narrowWhenRead waits up to a
-  minute after its test. It went red under -race on ubuntu CI at
-  c68b6cfa4d against one an earlier test left. 5216611303 waits on
-  `narrowing` first, red with a leftover reader injected and green with
-  the wait; the history code still reads time.Local, so the next
-  leftover reader races it again.
-- Seen 2× (2026-11-12, 2026-12-07).
+**A test never swaps time.Local** is in the code standards since 12-08.
+See [Moved to the code standards](#moved-to-the-code-standards).
 
 **Work added to a path every request or poll takes is costed at that
 rate and at its largest input** is in the code standards since 12-02. See
@@ -623,25 +606,6 @@ back every line after it, and the log moves in bursts.
   a test binary's pipes once the binary exits, so a lingering child
   can't explain a silence.
 - Seen 1× (2026-11-15).
-
-**A new GUI test file runs the guard tests that read every GUI file.**
-- 265217bf4, a10ac7bb0 and e5c0c23de (11-18) each added a test file
-  with `page.setDefaultTimeout(5000)` and no 60s navigation timeout, and
-  ran only their own file. nav-timeout.test.cjs (#4787's guard) failed
-  CI's cli job from cf20df721 for ~2h until 2acc2660e.
-- 12-02: 40f1d7728 (focus-ring-room) and 62ccc5d52 (font-weight-follows)
-  did it again with a 10s default; the cli job was red from da9782739
-  until 9ce54e4d8. Both were pushed with the whole GUI suite still
-  queued or running, and nav-timeout, which takes under a second, was
-  not among the files they ran.
-- Later on 12-02, a third time: 922882660 (modal-centred-resize) ran
-  78 GUI tests and the 24 files that resize a dialog, but not
-  nav-timeout. The cli job was red from 2e5267ae6 until a771504c9.
-  Three files in one day means the rule in this file is not holding;
-  a GUI run that leaves out these guards should be refused.
-- Run `node --test internal/gui/tests/nav-timeout.test.cjs` and the
-  other whole-folder guards with any new file there.
-- Seen 2× (2026-11-18, 2026-12-02).
 
 **A new test, a ported one too, runs with -count on every OS it can
 fail on before it lands.**
@@ -922,6 +886,28 @@ the tests run each order it can pick.**
   produce, and test each one with the randomness set by the test.
   -count=N on a random path only shows that a common outcome passed.
 - Seen 1× (2026-12-07).
+
+**A test leaves process-wide state as it found it, and a red that comes
+only in a shuffled whole-package run is found by that run's seed.**
+- CI's provider run (-shuffle, -count=2) went red on three tests from
+  one seed, each on origin/main too (12-09). All three were state an
+  earlier test left: ForgetCopilotForTest reset every Copilot cache but
+  copilotRefusals, so a 401 for signIn's shared gho_x signed the next
+  Copilot test out for five minutes (7f393fe295; five tests red under
+  -shuffle 4 and 5). TestNoteCodexCreditsKeepsThem wrote settings into
+  the package's HOME, and its own second round read them back
+  (e7d8da17b1). TestCodexSubagentModelsKept measured a path
+  that copies os.Environ, whose slots grow with every t.Setenv the
+  binary has run (8e35643da8, #5435).
+- A reset helper names every cache of the thing it resets. A test that
+  writes settings or files gets its own HOME (ownHome), not isolate
+  alone. An allocation or timing bound measures only what it is about:
+  subtract a shared path whose cost grows with the run's history.
+- Reproduce with CI's seed on the whole package
+  (`-shuffle=<seed> -count=2`), then narrow it with `-run` and a few
+  seeds. A diagnostic before a fix: the stamp printed unchanged showed
+  nothing was rebuilt, which ruled out the first guess.
+- Seen 1× (2026-12-09).
 
 **A wait for work a test leaves running reaches every package that
 starts that work.**
@@ -1270,6 +1256,31 @@ test that reaches it, not only the new feature's own.**
 - Grep the tests that walk All() when an agent gains a lookup, and run
   them where the binary isn't (mote has no opencode).
 - Seen 1× (2026-12-04).
+
+**An allocation budget runs once under -race before it lands, and a run
+promised for after the push is not a run.**
+- 3ae84cf1f6 (12-09) added TestSticksWrittenAConversationAtATime with a
+  2 MB budget. Under -race sync.Pool drops a quarter of what is put back,
+  so json.Encoder's state is made afresh and the write takes 2.6 MB on
+  every run. Its own CI run was cancelled by the next push, and the
+  "full gateway package runs on mote after the push" never came back
+  with a result. The race job was red at 2f1cc94532 until the budget
+  was gated on raceOn, as TestMarshalBodyAllocatesTwoBodies already was.
+- A test that counts bytes or allocations runs with -race once. Anything
+  that goes through a sync.Pool is checked only where raceOn is false.
+- Seen 1× (2026-12-09).
+
+**A deferred write keeps the destination it was armed for.**
+- redact's redact-sent save waits 5s on a timer and wrote wherever the
+  package-level path pointed when it fired. Each gateway test points it
+  at its own HOME, so an earlier test's timer wrote into a later test's
+  folder during its cleanup. That red was filed three times (#9474, #9485,
+  #9506, plus 920c7a474c's body) before aa395d6eaf (12-09) fixed it.
+  testenv.TempDir's goroutine dump had named the writer
+  (sentChanged.func1 -> FlushSent) on the first red.
+- A timer, a debounce or a background flush takes its path when it is
+  armed. When a global it reads changes, it is stopped or written first.
+- Seen 1× (2026-12-09).
 
 ## Red tests and releases
 
@@ -1889,6 +1900,33 @@ standards since 10-18, widened to a worktree and its logs. See
 
 ## Moved to the code standards
 
+- **A new GUI test file runs the guards that read every GUI file**
+  (11-18, 12-02, 12-09). On 12-09 257285d337 (#8670) and be5f4dca76
+  (#9157) each added a routing test file with `page.setDefaultTimeout(10000)`
+  and no navigation timeout, and ran their own file beside other routing
+  files, but not nav-timeout.test.cjs. CI's cli job was red at
+  cfa7838ad6 and fe75e9dea1 (~1h) until decf35d977. The guards are the
+  files in test.yml's "GUI guards that need no browser" step; they take
+  under a second.
+- **A test never swaps time.Local** (11-12, 12-07, 12-08). On 12-07
+  5216611303 made TestHistoryDaysInTheZoneSet wait for a leftover
+  narrowWhenRead, and said the history code still reads time.Local, so
+  the next leftover reader would race it again. At 570cf7fa7c the next
+  one did: a gateway's idle-release timer, due up to 30s after an
+  earlier test (#5261), read time.Local through time.Unix on ubuntu CI
+  -race. A timer can't be waited on, so a29156e483 times the rest on
+  the monotonic clock instead, red 4 DATA RACE with the swap injected
+  on the old code and green on the new. The test itself still swaps
+  time.Local.
+  - 12-08, the same evening: a third reader. At 78afec70b6 the test
+    raced provider's sweepStale timer (time.Now in staleArmLocked) on
+    ubuntu CI -race. 920c7a474c's body had named that very pair, "only
+    pre-existing testenv.Zone vs provider.staleArmLocked", and filed
+    nothing. 97ef2a9c92 gives the history's fallback zone a gateway
+    variable (systemZone), so the test swaps no time.Local at all; the
+    other 17 testenv.Zone callers stay on #4360. A race a body calls
+    pre-existing is checked against the open issue for its class, and
+    noted there, in the same commit.
 - **An edit to a file a cache is keyed by costs every user a rebuild**
   (11-27, 12-06, 12-08). On 12-08 570cf7fa7c, a 9,187-line perf commit,
   unrolled rowChunk's 38 string slots in request_page.go, a rowSource
