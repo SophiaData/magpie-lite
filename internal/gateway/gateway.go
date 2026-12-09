@@ -1558,9 +1558,14 @@ func (s *Server) quotas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ?kept=1: what was last read, no vendor asked (magpie statusline,
-	// run on every message, #1997)
-	if r.URL.Query().Get("kept") == "1" {
-		writeJSON(w, 200, map[string]any{"object": "list", "data": scope.quotas(provider.KeptQuotaReport(time.Now()))})
+	// run on every message, #1997); &holds=0 leaves out each window's
+	// whole, a pass over the usage log a status line never shows
+	if q := r.URL.Query(); q.Get("kept") == "1" {
+		report := provider.KeptQuotaReport
+		if q.Get("holds") == "0" {
+			report = provider.KeptQuotaLines
+		}
+		writeJSON(w, 200, map[string]any{"object": "list", "data": scope.quotas(report(time.Now()))})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
@@ -2774,7 +2779,7 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	// counted as it will be sent: its tool exchange mended where it
 	// doesn't pair (tool_blocks_paired.go), without a call naming no
 	// function (nameless_calls.go)
-	body = toolBlocksPaired(namelessBlocksOut(body))
+	body = toolBlocksPaired(namelessBlocksOut(ownCardsOut(body)))
 	named := unprefixed(model)
 	stood := false // put on another model, as serve says it moved it
 	if m := s.t3ThreadTo(r, model); m != "" {
@@ -2925,8 +2930,9 @@ func (s *Server) countOn(w http.ResponseWriter, r *http.Request, p provider.Prov
 		// xAI's own API checks the tools and messages counted as it
 		// checks a turn's (xai_body.go, #3392)
 		counted := xaiBody(c.p, provider.Anthropic, rewriteModel(body, provider.UpstreamNameAsIn(wires(), c.p.ID, model, c.p.SentIDAt(model, sentEffortIf(c.p, model, provider.Anthropic, body)))))
-		// its calls' ids as the turn's go (call_id_marks.go)
+		// its calls' ids as the turn's go (call_id_marks.go, search_deepseek.go)
 		counted = ownCallIDsOut(c.p, provider.Anthropic, counted)
+		counted = deepseekReplayedCardsOut(c.p, provider.Anthropic, counted)
 		// asked in Messages as it came, with the agent's own Accept
 		// (accept_as_sent.go, #8954)
 		res, err := s.forward(withAgentAccept(r.Context()), c.p, provider.Anthropic, model, "/v1/messages/count_tokens", counted, r.Header)
@@ -3354,7 +3360,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// the log has the body as it went: masked, or as written where it
 	// went so
 	logBody := func(b []byte) {
-		call.RequestBody, call.RequestTruncated = captureRequestBody(b)
+		call.RequestBody, call.RequestTruncated = keptRequestBody(b)
 		if wholeBodies {
 			call.wholeIn = b
 		}
@@ -3935,8 +3941,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// whatever its list or models.dev says, with a model to describe the
 	// image: the model picked is given the description, not left to fail
 	// over to the same model at another provider that sees (xyenon)
+	//
+	// The image is looked for first: most requests have none, and a look
+	// for one is a scan of the body, while blindTo's look at the model
+	// built its provider's whole exposed list (~28 KB on every request to
+	// a provider of 20 picks it doesn't list).
 	unknownSight := false
-	if !isGroup && (imageInput == nil || *imageInput) && s.blindTo(p.ID, model, imageInput) && hasImage(from, body) {
+	if !isGroup && (imageInput == nil || *imageInput) && hasImage(from, body) && s.blindTo(p.ID, model, imageInput) {
 		if _, ok := seeing(); ok {
 			no := false
 			imageInput, unknownSight = &no, imageInput == nil && !s.sightRefused(p.ID, model)
@@ -8441,7 +8452,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		res, err := p.Do(s.client, r)
 		return gotDown(ctx, res), err
 	}
-	res, err := p.Do(s.client, req)
+	res, err := p.Do(s.client, saidBody(p, req, body))
 	// what comes back is counted as it is read, as what went is (#4456)
 	res = gotDown(ctx, res)
 	if dict != nil {
@@ -8936,7 +8947,15 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// one of the conversation with it (tool_blocks_paired.go); a
 		// call naming no function, and its answer, first
 		// (nameless_calls.go, #7565)
-		body = toolBlocksPaired(namelessBlocksOut(body))
+		// the cards magpie showed the client, of searches and fetches no
+		// upstream ran or was offered, and those cards sent back as the
+		// client's own calls (search_fetch_card.go), first
+		body = toolBlocksPaired(namelessBlocksOut(ownCardsOut(body)))
+		// Drop client-replayed srvtoolu_ card pairs (e.g. Kelivo's search_web /
+		// web_fetch) before sending to DeepSeek's Anthropic API: DeepSeek
+		// rejects srvtoolu_ client ids with 400, and keeping renamed pairs
+		// makes DeepSeek imitate those undeclared tools (search_deepseek.go)
+		body = deepseekReplayedCardsOut(p, proto, body)
 		// Claude Code's advisor, named by magpie's id (advisor.go); its
 		// calls' usage rows go by that id (advisorRows)
 		advisor = advisorKeyModel(advisorNamed(r, advisorAsked(provider.Anthropic, body)))
@@ -9073,6 +9092,14 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// xAI's own API takes neither a sealed reasoning item's null content
 	// nor a system turn in Messages (xai_body.go, #3392)
 	body = xaiBody(p, proto, body)
+	// DeepSeek's own Anthropic API runs web_search_20250305 as a plain search
+	// without reading pages; swap in its own web tools when SearchFetch is on
+	// and thinking / tool constraints allow (search_deepseek.go)
+	preDeepSeek := body
+	deepseekSwapped := false
+	if s.fits(p.ID, deepseekWebToolsRefused(model), proto) && (upstream == model || s.fits(p.ID, deepseekWebToolsRefused(upstream), proto)) {
+		body, deepseekSwapped = withDeepSeekWebTools(r.Context(), p, proto, upstream, body)
+	}
 	// a Gemini 3 or later on an Anthropic or Chat relay is asked a
 	// thinking level, never a budget (gemini_level_body.go), and the log
 	// says the level that went (noteWireLevel, #7400)
@@ -9194,6 +9221,27 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			route = prevRoute(p)
 		}
 		noteAnswered(r, route, prevRoute(p))
+	}
+	if deepseekSwapped && res.StatusCode == http.StatusBadRequest {
+		// DeepSeek turned away our deepseek_web_search / deepseek_read_url
+		// swap: retry once with the original unswapped request and remember
+		// it if that succeeds (search_deepseek.go)
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		res.Body.Close()
+		res.Body = io.NopCloser(bytes.NewReader(b))
+		if deepseekWebToolsRefusal(res.StatusCode, b) {
+			deepseekSwapped = false
+			body = preDeepSeek
+			if res, err = s.forward(r.Context(), p, proto, model, path, p.Prepare(body), r.Header); err != nil {
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
+			}
+			if res.StatusCode < 400 {
+				s.markUnfit(p.ID, deepseekWebToolsRefused(model), proto)
+				if upstream != model {
+					s.markUnfit(p.ID, deepseekWebToolsRefused(upstream), proto)
+				}
+			}
+		}
 	}
 	if res.StatusCode >= 400 && p.PassesErrors() {
 		// the user leaves its errors to the client (errors=pass): the
@@ -9856,7 +9904,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		}
 		return b
 	}
-	buf := make([]byte, 32<<10)
+	bufp := passBufs.Get().(*[]byte)
+	defer putPassBuf(bufp)
+	buf := *bufp
 	var rerr error
 	// atLine says whether what the client has ends a line, so what is
 	// appended below begins one of its own: appended after a line still
@@ -10612,6 +10662,8 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 	// the reply limit was filled in, the client having named none
 	// (fillsOutput)
 	filledOutput := false
+	// DeepSeek turned away our swapped web tools once; retry unswapped
+	deepseekRetried := false
 	for {
 		if req.hourMarks && !s.fits(p.ID, hourMarksRefused, to) {
 			r := *req
@@ -10897,6 +10949,16 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 		// content nor a system turn in Messages (xai_body.go, #3392) —
 		// the built body as the relayed one
 		body = xaiBody(p, to, body)
+		// Drop client-replayed srvtoolu_ card pairs before sending to
+		// DeepSeek's Anthropic API (search_deepseek.go)
+		body = deepseekReplayedCardsOut(p, to, body)
+		// DeepSeek's own Anthropic API web tools when SearchFetch is on
+		// (search_deepseek.go), sharing the passthrough rule after thinking
+		// adjustments; skip if the client scoped web_search by domain
+		deepseekSwapped := false
+		if !sent.WebSearchScoped && !deepseekRetried && s.fits(p.ID, deepseekWebToolsRefused(model), to) && (wire == model || s.fits(p.ID, deepseekWebToolsRefused(wire), to)) {
+			body, deepseekSwapped = withDeepSeekWebTools(ctx, p, to, wire, body)
+		}
 		// a Gemini 3 or later on an Anthropic or Chat relay is asked a
 		// thinking level, never a budget (gemini_level_body.go)
 		body = geminiLevelBody(p, to, model, body)
@@ -10940,7 +11002,23 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 				// it was the image tool: not offered there again
 				s.markUnfit(p.ID, imageToolRefused, to)
 			}
+			if deepseekRetried && err == nil {
+				// DeepSeek turned away the swapped web tools: stay on web_search_20250305
+				s.markUnfit(p.ID, deepseekWebToolsRefused(model), to)
+				if wire != model {
+					s.markUnfit(p.ID, deepseekWebToolsRefused(wire), to)
+				}
+			}
 			return res, to, err
+		}
+		if deepseekSwapped && res.StatusCode == http.StatusBadRequest {
+			b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+			res.Body.Close()
+			res.Body = io.NopCloser(bytes.NewReader(b))
+			if deepseekWebToolsRefusal(res.StatusCode, b) {
+				deepseekRetried = true
+				continue
+			}
 		}
 		if p.PassesErrors() {
 			// its errors are the client's (errors=pass): not asked again
@@ -12246,6 +12324,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	res2 := col.finish()
 	u.add(res2.Usage)
 	u.add(Usage{Served: res2.Model})
+	res2.Usage.searches = max(res2.Usage.searches, u.searches)
 	out := renderUsage(from, res2, request, u)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
@@ -12370,7 +12449,7 @@ func saysSomething(ev Event) bool {
 	switch ev.Kind {
 	case KText:
 		return ev.Text != ""
-	case KToolStart, KSearch, KImage, KAdvice:
+	case KToolStart, KSearch, KImage, KAdvice, KFetch:
 		return true
 	}
 	return false
@@ -12869,7 +12948,9 @@ func requestModel(body []byte) ([]byte, string, error) {
 		return nil, "", err
 	}
 	if model != q.Model {
-		body = withModel(body, model)
+		// only the model changes: a map written again sorted the agent's
+		// fields, escaped its <, > and &, and copied the body twice over
+		body = rewriteModel(body, model)
 	}
 	return body, model, nil
 }
@@ -12902,7 +12983,11 @@ func rewriteModelHeld(body []byte, model string) ([]byte, func()) {
 // rewriteModelAndThinkingOffHeld applies rewriteModel and thinkingOffUnlessAsked
 // in a single allocation when body is a held long JSON object that needs both.
 func rewriteModelAndThinkingOffHeld(body []byte, model string) ([]byte, func()) {
-	if len(body) >= validMemoMin {
+	if len(body) < validMemoMin {
+		if out, ok := rewriteModelAndThinkingOffShort(body, model); ok {
+			return out, nil
+		}
+	} else {
 		valid, members := longBody(body)
 		if valid && members != nil {
 			lead := skipJSONSpace(body, 0)
@@ -12955,6 +13040,36 @@ func rewriteModelAndThinkingOffHeld(body []byte, model string) ([]byte, func()) 
 		}
 	}
 	return rewriteModelHeld(body, model)
+}
+
+// rewriteModelAndThinkingOffShort is the same for a body short of
+// validMemoMin, most requests: the two rewrites in turn each copied the
+// whole body, this copies it once. ok is false when it can't tell the
+// result would be byte for byte theirs; the caller then does them in
+// turn. Neither holds a short body, so there is nothing to release.
+func rewriteModelAndThinkingOffShort(body []byte, model string) ([]byte, bool) {
+	// as rewriteModelWithLong reads a short body
+	v := topGet(body, "model")
+	if v.Type != gjson.String || v.Index <= 0 || v.Str == model || !jsonValid(body) {
+		return nil, false
+	}
+	// as thinkingOffWithLong does
+	if _, found, ok := topMember(body, "thinking"); !ok || found {
+		return nil, false
+	}
+	b := bytes.TrimRight(body, " \t\r\n")
+	end := v.Index + len(v.Raw)
+	if len(b) < 2 || b[len(b)-1] != '}' || end > len(b)-1 {
+		return nil, false
+	}
+	name, _ := json.Marshal(model)
+	// the model's member is there, so the object is never empty: a comma
+	out := make([]byte, 0, len(b)-len(v.Raw)+len(name)+len(thinkingOffSuffix))
+	out = append(out, b[:v.Index]...)
+	out = append(out, name...)
+	out = append(out, b[end:len(b)-1]...)
+	out = append(out, ',')
+	return append(out, thinkingOffSuffix...), true
 }
 
 func rewriteModelWithLong(body []byte, model string, keepLong bool) ([]byte, *heldLong) {
@@ -13186,31 +13301,25 @@ func conversationID(in http.Header, body []byte) string {
 	// The turns are the body's own bytes, not a copy of each: this runs on
 	// every request, and a 1.5 MB conversation's copy was ~2.8 MB of each
 	// request's allocations (yg6888 on X).
-	items, contents := elementsOf(m.Messages), elementsOf(m.Contents)
-	geminiContents := len(items) == 0 && len(contents) > 0
-	if geminiContents {
-		items = contents // Gemini generateContent repeats the first user turn.
+	list, geminiContents := json.RawMessage(nil), false
+	switch {
+	case hasElements(m.Messages):
+		list = m.Messages
+	case hasElements(m.Contents):
+		// Gemini generateContent repeats the first user turn.
+		list, geminiContents = m.Contents, true
+	case hasElements(m.Input):
+		list = m.Input
 	}
-	if len(items) == 0 {
-		items = elementsOf(m.Input)
-	}
-	first := []byte(m.Input)
-	if len(items) > 0 {
-		first = items[0]
-	}
-	if len(first) == 0 {
-		first = body
-	}
-	opening := [][]byte{first}
-	for i, it := range items {
-		var r struct {
-			Role string `json:"role"`
+	opening, first := conversationOpening(list, geminiContents)
+	if opening == nil {
+		if first == nil {
+			first = m.Input
 		}
-		// Gemini treats an omitted role as user; Chat and Responses do not.
-		if decodeJSONView(it, &r) == nil && (r.Role == "user" || (geminiContents && r.Role == "")) {
-			opening = conversationOpening(items[i:], geminiContents)
-			break
+		if len(first) == 0 {
+			first = body
 		}
+		opening = [][]byte{first}
 	}
 	h := sha256.New()
 	if len(opening) == 1 {
@@ -13415,9 +13524,9 @@ func oneTextPart(content []byte) ([]byte, bool) {
 	return text, ok && typed && text != nil
 }
 
-// conversationOpening is how a conversation opens. items are its turns from
-// its first user message on (gemini: Gemini's contents, where an omitted
-// role is the user's). A first message that holds anything of the user's
+// conversationOpening is how a conversation opens, from its first user
+// message on (gemini: Gemini's contents, where an omitted role is the
+// user's). A first message that holds anything of the user's
 // own (userOpens) opens it alone, and the id is what it always was. One the
 // agent wrote alone opens it with the user messages after it, through the
 // first that holds the user's own: some agents open every conversation on
@@ -13431,38 +13540,60 @@ func oneTextPart(content []byte) ([]byte, bool) {
 // the first message alone is the opening, as before. A history that starts
 // with a tool's result was cut by its client: its opening is gone, and
 // what follows the cut moves with it.
-func conversationOpening(items []json.RawMessage, gemini bool) [][]byte {
-	open := [][]byte{items[0]}
-	for _, it := range items[1:] {
+//
+// list is the conversation's turns, an array with an element or nil, and
+// first is its first turn (nil without one). opening is nil when no turn
+// is the user's. The turns are walked only as far as the opening goes,
+// never listed: a list of every turn was some 10 KB a 300-turn request.
+func conversationOpening(list []byte, gemini bool) (opening [][]byte, first []byte) {
+	if list == nil {
+		return nil, nil
+	}
+	whole, i := false, 0
+	eachElement(list, func(it []byte) bool {
+		if i == 0 {
+			first = it
+		}
+		i++
 		var r struct {
 			Role string `json:"role"`
 		}
+		if opening == nil {
+			// its first user message; Gemini treats an omitted role as
+			// user, Chat and Responses do not
+			if decodeJSONView(it, &r) == nil && (r.Role == "user" || (gemini && r.Role == "")) {
+				opening = [][]byte{it}
+			}
+			return true
+		}
 		if decodeJSONView(it, &r) != nil {
-			break
+			return false
 		}
 		if r.Role == "system" || r.Role == "developer" {
-			continue
+			return true
 		}
 		if r.Role != "user" && !(gemini && r.Role == "") {
-			break
+			return false
 		}
-		if len(open) == 1 {
+		if len(opening) == 1 {
 			// read only once another user message follows: most
 			// conversations open on one, which goes alone either way
-			if theirs, result := userOpens(open[0]); theirs || result {
-				break
+			if theirs, result := userOpens(opening[0]); theirs || result {
+				return false
 			}
 		}
 		theirs, result := userOpens(it)
 		if result {
-			break
+			return false
 		}
-		open = append(open, it)
-		if theirs {
-			return open
-		}
+		opening = append(opening, it)
+		whole = theirs
+		return !theirs
+	})
+	if !whole && opening != nil {
+		opening = opening[:1]
 	}
-	return open[:1]
+	return opening, first
 }
 
 // userMedia are the content types of an image, a file or a recording a
@@ -14058,8 +14189,9 @@ var busyWords = lazyre.New(`(?i)concurrency limit|too many (pending|concurrent|i
 
 // spentWords say an account is out of what it pays for, which no retry
 // clears: Pi's own deny-list keeps such a text from being asked again, and
-// magpie doesn't tell it otherwise.
-var spentWords = lazyre.New(`(?i)quota|insufficient|balance|credit|billing|budget|usage.?limit|余额|额度|欠费|套餐|用量`)
+// magpie doesn't tell it otherwise. AStudio's spent points (pointsSpent)
+// too.
+var spentWords = lazyre.New(`(?i)quota|insufficient|balance|credit|billing|budget|` + pointsSpent + `|usage.?limit|余额|额度|欠费|套餐|用量`)
 
 // saysBusy is msg, a request error's text (400, 409, 422), with "you can
 // retry your request" said in it when its words say only that the relay
