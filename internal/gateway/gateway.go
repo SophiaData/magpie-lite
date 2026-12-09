@@ -3536,10 +3536,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		move(m, movedDshCompact)
 	}
 	// and, its provider out of its limit, on the same model from another
-	// provider: DSH compacts on the model it switches away from
-	if m := s.dshCompactElsewhere(r, agent, call.Kind, asked, from); m != "" {
+	// provider, else on a model of DSH's list that holds the conversation:
+	// DSH compacts on the model it switches away from
+	if m, why := s.dshCompactElsewhere(r, agent, call.Kind, asked, body, from); m != "" {
 		asked = m
-		move(m, movedDshCompactRested)
+		move(m, why)
 	}
 	// the Codex app's prompt suggestions on the model set for them, not
 	// the one its server names, which falls back to the provider's
@@ -4280,6 +4281,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		inOrder = routingOf(g.Routing) == provider.Ordered
 	}
 	cands, pl, aff, stuck := affine(scope, mode, rotate, spread, inOrder, hit != nil && hit.Ended > 0, r.Header, from, body, plain, cands, pl)
+	if isGroup && g.NoReroute && mode == provider.AffinityStrict && aff.Why == "gone" {
+		// the key or account a strict conversation is on is gone from
+		// the group, and the user set it to be refused then, not routed
+		// anew: on another account it reads the old one's history in a
+		// cache of its own (Anifalak on Discord). A 400, which agents
+		// don't retry; a new conversation is routed as usual
+		call.Status, call.Error = 400, "strict conversation's account gone"
+		// on the Routing page with the group and why, not as one
+		// turned away before routing (turnedAwayRoute)
+		rt := s.trace.beginFor(r, Route{Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Kind: call.Kind, For: call.For, Model: call.Model, Provider: p.ID, Group: group, Affinity: aff})
+		s.trace.update(rt, func(t *Route) {
+			t.Done, t.Status, t.Error, t.Millis = true, call.Status, call.Error, time.Since(start).Milliseconds()
+		})
+		call.Route = rt.ID
+		writeError(w, from, 400, goneError(g.Name, aff))
+		turnedAway()
+		return
+	}
 	if from == provider.Responses {
 		// what this request carries sealed that wasn't known came in
 		// the reply of the conversation's last answerer (sealedWho)
@@ -4993,7 +5012,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				_, ended, back := s.lanes.out(c.who())
 				if nearCapAgain(r.Context(), c, nearUsed, nearAhead, held, ended) {
 					// every turn back before it was read is in it
-					s.lanes.readThrough(c.who(), back)
+					s.readTold(c.who(), back)
 				}
 				nearDone = done
 				// let in, the turn is out on the account from here, as a turn
@@ -12453,6 +12472,22 @@ func saysSomething(ev Event) bool {
 		return true
 	}
 	return false
+}
+
+// shownTo tells whether a client speaking from is shown anything of a
+// card event: a search, a page read, the advisor, an image each have a
+// place in some protocols only, and the others' encoders pass them by.
+// TestShownToIsWhatEncodersDraw holds it to the encoders.
+func shownTo(from provider.Protocol, ev Event) bool {
+	switch ev.Kind {
+	case KSearch:
+		return from != provider.Chat
+	case KFetch, KAdvice:
+		return from != provider.Chat && from != provider.Responses && from != provider.Gemini
+	case KImage:
+		return from == provider.Gemini
+	}
+	return true
 }
 
 // ---- protocol tables --------------------------------------------------------
