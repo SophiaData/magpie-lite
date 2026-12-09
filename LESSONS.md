@@ -1268,6 +1268,19 @@ promised for after the push is not a run.**
   was gated on raceOn, as TestMarshalBodyAllocatesTwoBodies already was.
 - A test that counts bytes or allocations runs with -race once. Anything
   that goes through a sync.Pool is checked only where raceOn is false.
+- fd9ea28470 (12-09, the plugin request body) said the full gateway
+  package and suite would run after the push, "the result goes on the
+  release". v0.1.5973's notes carry no run, and its own CI run was
+  cancelled by the next push; it was first run whole by 5c0eff209d's
+  CI, green by luck. Run it before the push, or write "not run".
+- Two hours after this lesson was written, ba0ab5f203 and 930558481f
+  added TestChatPromptSizesCopyNoTexts and
+  TestResponsesPromptSizesCopyNoTexts, TotalAlloc budgets of 3/4 the
+  body, with no pool in the path. Under -race the window took 2.2 to
+  2.9 MB against 0.4 and 0.9 (5 of 5 red alone on WSL), and the race
+  job was red at 930558481f until d7db4d6c9d. Neither body ran -race.
+  The cause is not only a pool: -race allocates for itself, so every
+  byte or allocation count needs its one -race run.
 - Seen 1× (2026-12-09).
 
 **A deferred write keeps the destination it was armed for.**
@@ -2048,6 +2061,11 @@ each one.
 - **A fix reaches every sibling of the bug** (10-05, 10-06, 10-07). Seen
   six times on 10-05. On 10-07 cd8d64a9's sub2api balance URL was left out
   of the hint shown after a failed read.
+  On 12-09 a92ae5902c (#8278) gave TestCodexKeptSocketGoneWhileKeptIsLetGo
+  a second for a loaded runner's late pong and left its sibling
+  TestCodexSocketThinkingIsNotDead at 200ms. That one went red on macOS
+  CI at f6b8c4b240 until bffa0e1308. When a timing bound is widened,
+  grep the other tests that use the same fake for that bound.
 - **A change re-derives everything built on what it changes** (10-05,
   10-06, 10-07). On 10-07: click-scroll red since 5d871723, four GUI tests
   left red by page-only test runs, and ee2588c2's test race (3e38bd76).
