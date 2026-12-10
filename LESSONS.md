@@ -1370,7 +1370,12 @@ promised for after the push is not a run.**
 - A budget whose number depends on a pool or cache holds with it empty,
   or warms it inside the test. Check it with the pool empty, not only
   in the order one `-run` happens to give.
-- Seen 1× (2026-12-09).
+- 12-10: 9430d7a180 added TestDrawersCopyTheListOnce, a TotalAlloc
+  budget of two lists, run on Windows and mote without -race. Under
+  -race Drawers took 138768 B against the plain run's 73232, past the
+  budget's 126400, 20 of 20 red on mote, and CI's Race step runs every
+  gateway test. 6ab44ac858 gates the budget on raceOn.
+- Seen 2× (2026-12-09, 2026-12-10).
 
 **A deferred write keeps the destination it was armed for.**
 - redact's redact-sent save waits 5s on a timer and wrote wherever the
@@ -1877,7 +1882,14 @@ assets and the Latest mark are.**
 - Check `Formula/magpie.rb` on magpie-releases' main names the Latest
   version, and read a red release run's failed step even when the
   release itself is published.
-- Seen 1× (2026-12-06).
+- 12-10: #6156 (editor-hints, webkit, every language) was red from
+  cec267f902 (11-10) for a month, and was commented "still red" on
+  12-09. Taken, it took twenty minutes: macOS WebKit tabs past a
+  checkbox, and account-eye, panel-quota-refresh and six more files
+  already pressed Option+Tab there (1545d446ec). A new test that
+  presses Tab reuses the suite's own pattern for its engine, or it is
+  born red.
+- Seen 2× (2026-12-06, 2026-12-10).
 
 **A GUI suite with hundreds of known reds is not a baseline.** "The same
 files fail at base" passes any change while main carries that many.

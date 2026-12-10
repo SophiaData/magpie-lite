@@ -75,6 +75,8 @@ const usage = `magpie — one place to pick every agent's model
   magpie <agent> disconnect       take magpie out and restore the agent's previous settings
   magpie <agent> default          disconnect if connected, otherwise reset its model
   magpie <agent> <field> default  that field back to the agent's own default
+  magpie <agent> fast <provider/model> [on|off|ultra]
+                                  send its requests for that model in the vendor's fast mode (ultra: Ultrafast), as the bolt in its model list does
   magpie <command> --help         what a command or an agent takes; -h or --help anywhere does nothing else
 
   magpie save <name>              snapshot every agent's settings as a profile
@@ -224,7 +226,7 @@ const usage = `magpie — one place to pick every agent's model
                                   wrote down (a service started with MAGPIE_ADDR needs none of them); a restart waits at most 10
                                   minutes for requests in flight, --force restarts at once; --proxy: an
                                   http(s):// or socks5:// proxy for it; --mirror: a GitHub download mirror put
-                                  before the github.com URL (none unless given; still checked against the release's own SHA-256)
+                                  before the github.com URL (none unless given; still checked against usemagpie.ai's SHA-256)
   magpie update mirror [<prefix>|off]  the mirror every update, the app's own too, is downloaded through
   magpie update channel [stable|daily|every]  which versions updates offer: stable (one a week), daily (one
                                   a day that passed its tests), an urgent one at once on both, or every
@@ -860,6 +862,9 @@ func run(args []string) error {
 	// (`magpie snow --verbose` would take magpie out of Snow, #1457)
 	if f := flagArg(args[1:]); f != "" {
 		return fmt.Errorf("unknown flag %s: nothing was changed\n\n%s", f, strings.TrimRight(agentHelp(a), "\n"))
+	}
+	if agentFastForm(a, args[1:]) {
+		return agentFast(a, args[2:])
 	}
 	if explicitDisconnect {
 		if len(a.Fields) == 0 && a.Import != nil {

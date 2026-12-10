@@ -802,7 +802,7 @@ type Settings struct {
 	// through, its prefix put before the release's github.com URL
 	// (https://mirror.example/https://github.com/…): "" for none, which is
 	// the default — magpie names no mirror of its own. The file is still
-	// checked against the SHA-256 the release's own feed gives,
+	// checked against the SHA-256 the update feed at usemagpie.ai gives,
 	// never one from the mirror. magpie update mirror sets it.
 	UpdateMirror string `json:"updateMirror,omitempty"`
 	// UpdateChannel is which versions an update is offered: "" every
@@ -821,7 +821,8 @@ type Settings struct {
 	// VisionEffort is how hard the Image recognition model thinks as it
 	// reads an image (MOMO on Discord): a level of catalog.EffortRank,
 	// fitted to the model's own levels when it is asked, or empty for
-	// magpie's choice, the least the model has (gateway.visionEffort).
+	// magpie's choice, thinking off, or the least the model has where it
+	// can't go without (gateway.askVisionWith).
 	VisionEffort string `json:"visionEffort,omitempty"`
 	// Translate is the model the Plugins page's and the Library's listings
 	// are translated into the window's language with (Timzevk on X): a
