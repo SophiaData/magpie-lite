@@ -802,7 +802,7 @@ type Settings struct {
 	// through, its prefix put before the release's github.com URL
 	// (https://mirror.example/https://github.com/…): "" for none, which is
 	// the default — magpie names no mirror of its own. The file is still
-	// checked against the SHA-256 the release's own feed gives,
+	// checked against the SHA-256 the update feed at usemagpie.ai gives,
 	// never one from the mirror. magpie update mirror sets it.
 	UpdateMirror string `json:"updateMirror,omitempty"`
 	// UpdateChannel is which versions an update is offered: "" every
@@ -2325,6 +2325,26 @@ func (s Settings) ForAgent(kind string) Settings {
 func (s Settings) GrokOwnCompact() bool {
 	_, own := s.AgentCompacts["grok"]
 	return !own && s.CompactAt == 0 && !s.FullContext
+}
+
+// FullWindowChosen says the user turned Full window on for the agent whose
+// lists go by kind (Agent.ListsFor): its own Long conversations, else the
+// one for every agent. Only the agents Full window speaks to count: Codex,
+// Claude Code and Claude Desktop's Code tab, which runs Claude Code under
+// Claude Code's, Grok Build and Kigi. Grok Build and Kigi running to the
+// whole window by magpie's default (ForAgent) is not the user's choice.
+func (s Settings) FullWindowChosen(kind string) bool {
+	switch kind {
+	case "claude-desktop":
+		kind = "claude"
+	case "codex", "claude", "grok", "kigi":
+	default:
+		return false
+	}
+	if c, own := s.AgentCompacts[kind]; own {
+		return c.Full
+	}
+	return s.FullContext
 }
 
 // Compact is where a conversation on a longer window is compacted when

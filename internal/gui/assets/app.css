@@ -3448,6 +3448,10 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .accts { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
 .acc { display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 5px 8px 5px 11px; font-size: 12.5px; text-align: left; }
 .acc + .acc, .accts .signing { border-top: 1px solid var(--line-2); }
+/* a list box with nothing in it says so muted and inset, as Recent calls
+   says it has none: every box, not one page's (the gateway keys' line got
+   it on 10-25, the account groups editor's still ran into its border) */
+.accts > .none { padding: 13px 14px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
 /* every row of the box ruled off from the one above it, a setting's too
    (the owner, 10-29: Add another sat unruled under Only switch) */
 .accts > :is(.auto-switch, .switch-only, .restart-app, .pool-ends) + .acc { border-top: 1px solid var(--line-2); }
@@ -4173,8 +4177,6 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .sheet .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1px 12px; }
 .sheet .none { padding: 14px 2px; color: var(--muted); font-size: 12px; }
 #gwModels .none { padding: 16px; color: var(--muted); font-size: 12px; text-align: center; }
-/* no gateway key yet: said in its card as Recent calls says it has none */
-#gatewayKeys .none { padding: 13px 14px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
 #view-gateway .row-head .find { margin-right: 8px; flex: 0 1 160px; min-width: 64px; }
 /* a row of the add sheet: an icon and a name, no frame; a row already
    added has a small green dot after its name rather than fading */
@@ -5457,6 +5459,20 @@ body.window.mac .modal-grip { top: calc(-1 * var(--grip-h)); }
 .whatsnew .wn-notes ul { margin: 2px 0; padding-left: 18px; }
 .whatsnew .wn-notes li + li { margin-top: 2px; }
 .whatsnew .wn-notes p { margin: 4px 0; }
+/* a table in the notes: hairlines between rows, aligned as its delimiter
+   row says, a value never broken across lines (the first column wraps),
+   scrolled sideways inside the dialog when wider than it */
+.whatsnew .wn-tbl { max-width: 100%; margin: 6px 0 8px; overflow-x: auto; overscroll-behavior-x: contain; }
+.whatsnew .wn-tbl table { border-collapse: collapse; font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums; overflow-wrap: normal; word-break: normal; }
+.whatsnew .wn-tbl :is(th, td) { padding: 4px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-2); }
+.whatsnew .wn-tbl :is(th, td):first-child { padding-left: 0; min-width: 9em; }
+.whatsnew .wn-tbl :is(th, td):not(:first-child) { white-space: nowrap; }
+.whatsnew .wn-tbl :is(th, td):last-child { padding-right: 0; }
+.whatsnew .wn-tbl th { font-weight: calc(600 + var(--ui-shift, 0)); color: var(--fg); border-bottom-color: var(--line); }
+.whatsnew .wn-tbl tbody tr:last-child > td { border-bottom: 0; }
+.whatsnew .wn-tbl .wn-al-right { text-align: right; }
+.whatsnew .wn-tbl .wn-al-center { text-align: center; }
+.whatsnew .wn-merged li.wn-tli { list-style: none; }
 .whatsnew .wn-span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .whatsnew .wn-merged .wn-h { display: flex; align-items: baseline; gap: 6px; margin-top: 14px; }
 .whatsnew .wn-merged .wn-n { font-size: 11px; font-weight: calc(500 + var(--ui-shift, 0)); color: var(--muted); font-variant-numeric: tabular-nums; }
