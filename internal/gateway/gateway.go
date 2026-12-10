@@ -2191,7 +2191,9 @@ func videomakerObjects(r *http.Request) []map[string]any {
 // Studio's new-api provider reads the model's kind from (listModels.ts
 // ENDPOINT_TYPE_ALIASES: "embeddings", "jina-rerank"); an audio model's
 // has no such word, and says none. Models disabled in magpie are left
-// out, and a gateway key held to some models or accounts is told of those
+// out, and so are those unticked in their provider's editor
+// (provider.HiddenAPIModels; a request that names one is still served),
+// and a gateway key held to some models or accounts is told of those
 // alone, as its chat list is (#2579).
 func retrievalObjects(r *http.Request, kind string) []map[string]any {
 	who, held := keyListHolds(r)
@@ -2210,10 +2212,7 @@ func retrievalObjects(r *http.Request, kind string) []map[string]any {
 		if !p.On() || p.DecideOnly() {
 			continue
 		}
-		for _, m := range servedModels(p, kind) {
-			if _, off := modelOff(p, m.ID, p.ID+"/"+m.ID); off {
-				continue
-			}
+		for _, m := range apiListed(p, kind) {
 			if held && (!modelAllowed(who, p, m.ID) || !accountServes(who, p, m.ID)) {
 				continue
 			}
@@ -2251,6 +2250,58 @@ func servedModels(p provider.Provider, kind string) []catalog.Model {
 		if m.Serves == kind {
 			out = append(out, m)
 		}
+	}
+	return out
+}
+
+// apiListed are p's models of kind's API that lists of them show
+// (servedModels): less those disabled in magpie and those unticked in
+// p's editor (provider.HiddenAPIModels), which are still served when
+// named.
+func apiListed(p provider.Provider, kind string) []catalog.Model {
+	return slices.DeleteFunc(servedModels(p, kind), func(m catalog.Model) bool {
+		_, off := modelOff(p, m.ID, p.ID+"/"+m.ID)
+		return off || p.APIModelHidden(m.ID)
+	})
+}
+
+// EmbeddingModel is one of the embedding models magpie serves, as an
+// agent's config is given it.
+type EmbeddingModel struct {
+	ID   string // provider/model, what /v1/embeddings takes as model
+	Name string // as the agent's list names its chat models (provider.LabelsFor)
+}
+
+// EmbeddingModelsFor are the embedding models /v1/models?kind=embedding
+// lists (apiListed of every provider switched on), each named as the
+// agent of that id's list names a chat model: "text-embedding-v4 · Qwen
+// (China)", the name the user gave it, or with Model IDs as names its id.
+func EmbeddingModelsFor(agent string) []EmbeddingModel {
+	names := provider.HeldSettings().ModelNames
+	var es []provider.Entry
+	for _, p := range provider.All() {
+		if !p.On() || p.DecideOnly() {
+			continue
+		}
+		for _, m := range apiListed(p, catalog.ServesEmbedding) {
+			ref := p.ID + "/" + m.ID
+			if slices.ContainsFunc(es, func(e provider.Entry) bool { return e.ID == ref }) {
+				continue
+			}
+			e := provider.Entry{ID: ref, Model: m.ID, Name: cmp.Or(m.Name, m.ID), Plain: m.Plain, By: m.By, Provider: &p}
+			if n, ok := names[ref]; ok && n != "" {
+				e.Name, e.Default = n, e.Name
+			}
+			es = append(es, e)
+		}
+	}
+	if len(es) == 0 {
+		return nil
+	}
+	labels := provider.LabelsFor(agent, es)
+	out := make([]EmbeddingModel, len(es))
+	for i, e := range es {
+		out[i] = EmbeddingModel{ID: e.ID, Name: labels[i]}
 	}
 	return out
 }
@@ -6227,7 +6278,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// left out: its writer's refusal goes back as it came (#1099)
 			if !ok && checkpoint == nil && !s.compactsNatively(c.p, c.model) {
 				resealed = 3
-				if b, ok = withoutCompaction(body); ok {
+				if b, ok = withoutRefusedCompaction(body); ok {
 					refused(stuck, c.vendor(), attemptBody, b)
 				}
 			}
@@ -7351,7 +7402,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// is booked at it, in the Routing and Usage views, though
 				// the agent's 200 went out before it
 				if named := failedNamed(hw.header, namedStatus([]byte(call.Error))); named >= 400 {
-					call.Status = named
+					// the try too, as a held try's failure is: the last
+					// one was booked 200 with its rests' 429 before it
+					// (#9464)
+					call.Status, try.Status = named, named
 				}
 			}
 		} else if call.Status < 400 {
