@@ -27,9 +27,8 @@ import (
 
 // A release file is also checked against its GitHub build attestation
 // (ArcticLampyrid on X: a key of our own is a weaker root of trust than a
-// platform's signature). Release CI (this fork's release.yml, in
-// SophiaData/magpie-lite) attests every file with
-// actions/attest-build-provenance: a SLSA
+// platform's signature). Release CI (yetone/magpie-releases, release.yml)
+// attests every file with actions/attest-build-provenance: a SLSA
 // provenance statement, signed through Sigstore's public good instance with
 // the run's own GitHub identity, which GitHub stores and serves at
 // api.github.com/repos/<repo>/attestations/sha256:<digest>. It is a check on
@@ -45,7 +44,7 @@ import (
 //   - a certificate chained to Sigstore's Fulcio, with a signed certificate
 //     timestamp and a Rekor entry, so it was valid when it signed;
 //   - the issuer https://token.actions.githubusercontent.com, a subject of
-//     release.yml in this fork's repository on its main branch or a v* tag,
+//     release.yml in yetone/magpie-releases on its main branch or a v* tag,
 //     and that repository as the certificate's source (a workflow of
 //     another repo, or another file, is refused);
 //   - a statement whose subject is the file's digest.
@@ -89,11 +88,8 @@ import (
 // (yetone/magpie-releases 9213fbd).
 const firstAttested = "0.1.3891"
 
-// attestRepo is where the attestations are stored and what they must name:
-// this fork's repository, whose release workflow builds and attests the
-// releases this build installs. A var for tests: the recorded bundles in
-// testdata are upstream's.
-var attestRepo = "SophiaData/magpie-lite"
+// attestRepo is where the attestations are stored and what they must name.
+const attestRepo = "yetone/magpie-releases"
 
 //go:embed attest_root.json
 var attestRootJSON []byte
@@ -146,44 +142,52 @@ func attestedFile(ctx context.Context, a Asset, name string) error {
 }
 
 func attestation(ctx context.Context, a Asset) error {
+	_, err := attestedBundles(ctx, a)
+	return err
+}
+
+// attestedBundles is attestation giving back the bundles that held, which
+// a magpie pushing the file to another sends with it (push.go); none
+// under MAGPIE_UPDATE_FEED, which checks nothing.
+func attestedBundles(ctx context.Context, a Asset) ([]json.RawMessage, error) {
 	if os.Getenv("MAGPIE_UPDATE_FEED") != "" {
-		return nil
+		return nil, nil
 	}
 	sum, err := hex.DecodeString(a.SHA256)
 	if err != nil || len(sum) != 32 {
-		return fmt.Errorf("%w: the checksum %q is not a SHA-256", errUnattested, a.SHA256)
+		return nil, fmt.Errorf("%w: the checksum %q is not a SHA-256", errUnattested, a.SHA256)
 	}
 	// the site's copy of the release's bundles, when the file comes from it
 	var siteErr error
 	if u := siteBundlesURL(a); u != "" {
 		if raws := fetchSiteBundles(ctx, u); len(raws) > 0 {
 			if siteErr = verifyAny(raws, sum); siteErr == nil {
-				return nil
+				return raws, nil
 			}
 			siteErr = fmt.Errorf("the bundles from %s fail: %v", hostOf(u), siteErr)
 		}
 	}
 	if Source() == settings.UpdateSourceSite {
 		if siteErr != nil {
-			return fmt.Errorf("%w: %v", errUnattested, siteErr)
+			return nil, fmt.Errorf("%w: %v", errUnattested, siteErr)
 		}
-		return errUnknown{errors.New("Settings' update source is the site alone, which never asks GitHub, and the site has no bundles for it")}
+		return nil, errUnknown{errors.New("Settings' update source is the site alone, which never asks GitHub, and the site has no bundles for it")}
 	}
 	raws, err := fetchAttestations(ctx, strings.ToLower(a.SHA256))
 	if err != nil {
 		var u errUnknown
 		if siteErr != nil && errors.As(err, &u) {
-			return fmt.Errorf("%w: %v, and GitHub's couldn't be read (%v)", errUnattested, siteErr, u.err)
+			return nil, fmt.Errorf("%w: %v, and GitHub's couldn't be read (%v)", errUnattested, siteErr, u.err)
 		}
-		return err
+		return nil, err
 	}
 	if last := verifyAny(raws, sum); last != nil {
-		return fmt.Errorf("%w: %v", errUnattested, last)
+		return nil, fmt.Errorf("%w: %v", errUnattested, last)
 	}
 	if siteErr != nil {
 		log.Printf("update: %s; GitHub's held", siteErr)
 	}
-	return nil
+	return raws, nil
 }
 
 // verifyAny is nil when one of raws attests sum, else the last failure.

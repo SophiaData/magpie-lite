@@ -59,10 +59,6 @@ func updateAutoCmd(args []string) error {
 			return err
 		}
 	}
-	if update.AutoUpdateDisabled {
-		fmt.Println("automatic updates are off in this build", muted.Render("· magpie update or Settings' Check looks for one"))
-		return nil
-	}
 	every := "6h"
 	for k, m := range updateEveries {
 		if m == s.UpdateEvery {
@@ -120,10 +116,10 @@ func updateMirrorCmd(args []string) error {
 		return nil
 	}
 	if s.UpdateMirror == "" {
-		fmt.Println("updates are downloaded from GitHub", muted.Render("· magpie update mirror <prefix> has them come through a mirror; the checksum is still the release's own"))
+		fmt.Println("updates are downloaded from usemagpie.ai, and from GitHub when that fails", muted.Render("· magpie update mirror <prefix> has GitHub's come through a mirror; the checksum is still usemagpie.ai's"))
 		return nil
 	}
-	fmt.Println("updates are downloaded through", bold.Render(s.UpdateMirror), muted.Render("· each is checked against the release's own checksum · magpie update mirror off goes back to GitHub"))
+	fmt.Println("updates are downloaded from usemagpie.ai, and through", bold.Render(s.UpdateMirror), "when that fails", muted.Render("· each is checked against usemagpie.ai's checksum · magpie update mirror off goes back to GitHub"))
 	return nil
 }
 
@@ -347,7 +343,7 @@ var restartRunning = func(base, version string) string { return restartAsk(base,
 // that has to wait is bounded by the magpie itself (gateway.RestartReply
 // Drain), so the old version never runs on for good (ljlwlcz on X).
 func restartAsk(base, version string, force bool) string {
-	c := &http.Client{Timeout: 10 * time.Second}
+	c := gateway.SelfClient(10 * time.Second)
 	res, err := c.Post(base+gateway.RestartPath, "application/json", strings.NewReader(`{"version":`+strconv.Quote(version)+`,"force":`+strconv.FormatBool(force)+`}`))
 	if err != nil {
 		return "magpie isn't running; it starts as " + version + " next time"

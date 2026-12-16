@@ -879,6 +879,16 @@ func (e *tokenRefused) Error() string {
 	return fmt.Sprintf("the sign-in was refused (%d): %s", e.status, e.msg)
 }
 
+// signInRefused says err is a token endpoint turning the sign-in itself
+// away (revoked, expired, a client it no longer knows): a 4xx, but not a
+// 408 or a 429, which say to ask again later. A 5xx, a network failure or
+// a reply that can't be read is unknown, never signed out.
+func signInRefused(err error) bool {
+	var r *tokenRefused
+	return errors.As(err, &r) && r.status >= 400 && r.status < 500 &&
+		r.status != http.StatusRequestTimeout && r.status != http.StatusTooManyRequests
+}
+
 // claudeLogin is a Claude sign-in as magpie keeps it.
 func claudeLogin(c claudeCredentials, acct map[string]any) (savedLogin, error) {
 	email, _ := acct["emailAddress"].(string)
@@ -971,7 +981,8 @@ func addLoginAs(in *savedLogin, update bool) (using bool, err error) {
 	}()
 	loginsMu.Lock()
 	defer loginsMu.Unlock()
-	if l.Agent == "claude" {
+	apart := claudeApart(l.Agent)
+	if l.Agent == "claude" && !apart {
 		// the sign-in Claude Code has is read, kept and maybe written
 		// over below: not while it refreshes it (#4532)
 		release, err := claudeRefreshLocks()
@@ -985,7 +996,9 @@ func addLoginAs(in *savedLogin, update bool) (using bool, err error) {
 	live, signedIn := liveLogin(l.Agent)
 	ls := readLogins()
 	l.User = codexName(ls, l)
-	using = !signedIn || sameLogin(live, l)
+	// kept apart from Claude Code, the first account too is magpie's
+	// alone, in its own directory (claude_isolated.go)
+	using = !apart && (!signedIn || sameLogin(live, l))
 	var had *savedLogin
 	if i := slices.IndexFunc(ls, func(x savedLogin) bool { return sameLogin(x, l) }); update && i >= 0 {
 		had = &savedLogin{On: ls[i].On, Paused: ls[i].Paused, OffUntil: ls[i].OffUntil}
@@ -1008,7 +1021,7 @@ func addLoginAs(in *savedLogin, update bool) (using bool, err error) {
 		}
 		using = false
 	}
-	if first := claudeStandIn(ls); !signedIn && l.Agent == "claude" && first != "" {
+	if first := claudeStandIn(ls); !signedIn && !apart && l.Agent == "claude" && first != "" {
 		// logged out of Claude Code with accounts in magpie: it stays so,
 		// as the user left it (a claude.ai sign-in beside magpie's token
 		// has Claude Code warn), and the account is magpie's alone. The
