@@ -97,6 +97,7 @@ func tamperedLines(t *testing.T, jsonl []byte) []byte {
 // A file from the site has its bundles from the site: GitHub's API isn't
 // asked, and the check is the same one (root, identity, digest).
 func TestAttestationFromTheSite(t *testing.T) {
+	useRecordedIdentity(t)
 	gh := attestServer(t, 404, nil)
 	site := siteServer(t, serves(siteFixture(t)))
 	if err := attestedFile(context.Background(), siteAsset(siteDigest), "magpie-cli-android-arm64"); err != nil {
@@ -133,6 +134,7 @@ func TestAttestationFromTheSiteOfAnotherDigestRefused(t *testing.T) {
 // A tag pruned from R2 is a 302 to GitHub's release, which has no such
 // asset; the redirect is not followed.
 func TestAttestationSiteMissGoesToGitHub(t *testing.T) {
+	useRecordedIdentity(t)
 	var followed int32
 	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&followed, 1)
@@ -192,6 +194,7 @@ func TestAttestationSiteMissSiteAloneUnknown(t *testing.T) {
 // unknown; when it has a valid bundle, that one holds (the site is only
 // transport).
 func TestAttestationSiteTamperedRefused(t *testing.T) {
+	useRecordedIdentity(t)
 	bad := tamperedLines(t, siteFixture(t))
 	for name, c := range map[string]struct {
 		code int
@@ -240,6 +243,7 @@ func TestAttestationFromTheSiteWrongIdentityRefused(t *testing.T) {
 // source GitHub downloads from github.com, and a file the feed names on
 // GitHub (the feed's fallback) is GitHub's.
 func TestAttestationSiteOnlyForTheSitesFiles(t *testing.T) {
+	useRecordedIdentity(t)
 	gh := attestServer(t, 200, attestFixture(t))
 	site := siteServer(t, serves(siteFixture(t)))
 	withSource(t, settings.UpdateSourceGitHub)
