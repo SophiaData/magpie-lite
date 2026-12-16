@@ -112,7 +112,9 @@ type Provider struct {
 	// Gemini is the base of Google's Gemini API, or of one that answers as
 	// it does (…/v1beta): models/{model}:streamGenerateContent is asked
 	// under it, with the key in x-goog-api-key, and models under it lists
-	// them (#1346).
+	// them (#1346). A relay's, at a host that isn't Google's, is given the
+	// model in the body too and the key as a Bearer token when it refuses
+	// x-goog-api-key (GeminiRelay, gemini_relay.go, #9764).
 	Gemini string `json:"gemini,omitempty"`
 	// GeminiFilled is that magpie filled Gemini in once, for a provider
 	// at AI Studio's OpenAI-compatible URL (aiStudioNative): a Gemini URL
@@ -207,6 +209,11 @@ type Provider struct {
 	// Code's own sign-in, which magpie still moves: the gateway serves no
 	// request on them (KeptToAgent; myduso on Discord).
 	SwitchOnly bool `json:"switchOnly,omitempty"`
+	// Isolated, on Claude's subscription, keeps every account in magpie's
+	// own config directories and Claude Code's own sign-in out of magpie's
+	// reach: never read, written or switched (claude_isolated.go, #9811).
+	// It is this computer's own, as SwitchOnly is.
+	Isolated bool `json:"isolated,omitempty"`
 	// RestartApp, on Codex's subscription, has magpie restart the Codex
 	// app's own app-server for a change it makes by itself that the app
 	// works without: the switch back once the account it moved off has
@@ -276,6 +283,11 @@ type Provider struct {
 	// it is turned away as having waited too long (#892). 0 waits as long
 	// as it takes.
 	QueueWait int `json:"queueWait,omitempty"`
+	// NoQueue turns away at once a request that finds every slot of its
+	// key or account taken, instead of having it wait (hxy920830 on X):
+	// it goes to the next key, account or member, else the agent gets a
+	// 429. QueueLimit and QueueWait are kept for when it is turned off.
+	NoQueue bool `json:"noQueue,omitempty"`
 	// MaxRPM is how many requests a minute each of its keys or accounts
 	// sends the vendor, over a rolling 60 seconds (coeo91 on Discord:
 	// OpenRouter's free models take 20 a minute, which a limit at once
@@ -297,6 +309,14 @@ type Provider struct {
 	// (gateway.withinImageCap). None set leaves it to what a refusal that
 	// names its cap teaches (gateway.imageCaps). See ImageCapOf.
 	MaxImages map[string]int `json:"maxImages,omitempty"`
+	// ImageSide is the long edge, in pixels, every inline image of a
+	// request to it is fitted to before it is sent, the whole
+	// conversation's, and each written again as small as it goes
+	// (loved0ln on X: a relay strict about a request's bytes, and a
+	// conversation of screenshots that leaving the oldest out doesn't
+	// bring under). 0, the default, sends them as they came. See
+	// gateway.imagesShrunk.
+	ImageSide int `json:"imageSide,omitempty"`
 	// QuotaRest is how many minutes one of its keys sits out once the
 	// vendor says it is out of its allowance without saying when it is
 	// back (#1772: Ollama Cloud's weekly limit); 0 is the gateway's own
@@ -321,6 +341,22 @@ type Provider struct {
 	// upstreams, and a rest of half an hour held every request back until
 	// magpie restarted). Off by default: such a refusal rests it as ever.
 	LimitRestOff bool `json:"limitRestOff,omitempty"`
+	// LimitRestCap is the most, in minutes, one of its keys or accounts
+	// sits out once the vendor says it is out of quota or credit or rate
+	// limited, a time the vendor names included: a relay's "resets in 7
+	// days" on a key it serves again within the hour (#1421,
+	// LoneFireBlossom). 0, the default, leaves it to what the vendor says
+	// and magpie's own guesses (quotaRest, creditRest, longestQuota,
+	// longestRateRest), as before. RestCap is the most for a key that
+	// keeps failing; LimitRestOff no rest for a limit at all.
+	LimitRestCap int `json:"limitRestCap,omitempty"`
+	// RetryInPlaceOff: a key or account of it that fails in a way that
+	// may pass a moment later (a 429, a busy vendor, a dropped
+	// connection) while nothing else is left to ask isn't asked again in
+	// place after a pause (passing), nor in the rounds of a patience
+	// (noteBusy): the agent is told, or the group's other members are
+	// asked (#1421). Off, the default, it is asked again as before.
+	RetryInPlaceOff bool `json:"retryInPlaceOff,omitempty"`
 
 	// PriceRate is what the provider charges against the official price
 	// (ITea312, #819): a relay that bills 0.8× or 1.5× of it. It scales the
@@ -500,8 +536,8 @@ type Provider struct {
 	// host to HTTP for a while once it refuses the handshake, as
 	// chatgpt.com is; SocketOn tries it every time and falls back without
 	// that; SocketOff is HTTP alone. "", the default, is auto for ChatGPT
-	// and a key's provider at an https Responses URL, HTTP alone elsewhere
-	// (SocketMode). ChatGPT and a provider of a key with a Responses URL
+	// and a key's provider at OpenAI's own https Responses URL, HTTP alone
+	// elsewhere, a relay included (SocketMode, #10309). ChatGPT and a provider of a key with a Responses URL
 	// take it (TakesSocket), and a Copilot account takes off (#9074). Set
 	// with `magpie provider set <id> socket=`.
 	Socket string `json:"socket,omitempty"`
@@ -651,6 +687,12 @@ type Provider struct {
 	// which the list never left out on purpose (see AccountServes). A list
 	// saved before it was kept has none, and is read by release date.
 	AccountModelsSeen map[string][]string `json:"accountModelsSeen,omitempty"`
+	// AccountAdded is, for each account (its name in lower case) or key
+	// (its KeyID), the model ids the user added to it beyond the
+	// provider's list (account_added.go): a model a Claude account was
+	// given that no list names. They are listed with the provider's, and
+	// go to the accounts that added them alone.
+	AccountAdded map[string][]string `json:"accountAdded,omitempty"`
 	// AccountCaps is, for a subscription, the share (1–99) of its usage
 	// windows each account the user capped is used to at most, by its name
 	// in lower case: past it, routing takes the account for used up until
@@ -825,6 +867,15 @@ type Provider struct {
 	// Models the user chose to expose. Empty means "the preset's picks, or
 	// everything the vendor lists when that list is short" — unless NoModels.
 	Models []string `json:"models,omitempty"`
+	// Match are patterns picking models beside Models, as a routing
+	// group's Match does (groupmatch.go: a glob with *, "re:…", "free:…"),
+	// over the model's "provider/model" id or its own id (abcd___1 on
+	// Discord: every GLM OpenCode lists, today's and those it lists
+	// later). What they match is worked out each time the provider is
+	// read (MatchedOf), never written into Models. With patterns and no
+	// Models, only the models they match are served, none while they
+	// match none. A file without it reads as before. See pickmatch.go.
+	Match []string `json:"match,omitempty"`
 	// NoModels is the user's Select none (#1818): with no Models picked,
 	// none of its models are served — not to agents, not to any routing
 	// group, not by a "provider/model" id — while its balance and usage
@@ -914,6 +965,11 @@ type Provider struct {
 	// routing group or fallback goes to it, and its balance isn't asked,
 	// until it is switched on again (#163) — for a key out of quota.
 	Off bool `json:"off,omitempty"`
+	// OffUntil is when a provider switched off for a while is on again by
+	// itself (RFC 3339, provider_off_until.go; KaCli Core H on Discord), as
+	// a key's or an account's timed stop: "" while it is on, or off until
+	// switched on by hand.
+	OffUntil string `json:"offUntil,omitempty"`
 	// Contexts is how long a request the user says a model takes, in
 	// tokens, over what the vendor or models.dev says: by model id, "*"
 	// for all the provider's models. Agents are told it.
@@ -946,6 +1002,14 @@ type Provider struct {
 	// (Claude Code): it is no longer listed among the removed, and stays
 	// hidden until it is added back by a new sign-in (ikunbots on X).
 	Forgot bool `json:"forgot,omitempty"`
+
+	// Edited is when the user last changed the provider on any computer:
+	// store sets it on a write that changes it, and keeps it on one of
+	// magpie's own (a list fetched, a value learned) and on what sync
+	// brings in from another computer (edited.go). A sync that finds the
+	// provider changed on two computers keeps the one edited last, and
+	// takes a change magpie made by itself for no edit (Luxzinw on X).
+	Edited time.Time `json:"edited,omitzero"`
 
 	// Account is set when the provider is an agent the user signed in to
 	// (see account.go); it is derived, never stored.
@@ -1008,6 +1072,9 @@ type file struct {
 	// Deleted are the providers the user deleted, so the calls made to
 	// one stay its own when another is added under its id (Renames).
 	Deleted []Deleted `json:"deleted,omitempty"`
+	// stamps is how store sets each provider's Edited (edited.go): the
+	// user's change unless the writer says otherwise. Never stored.
+	stamps stampMode
 }
 
 // Path is the file the user's providers live in.
@@ -1153,10 +1220,6 @@ func store(f file) error {
 	f.SearchesSet = f.SearchesSet || len(f.Searches) > 0
 	// whatever this magpie writes is from after the carry (CarryNativeFetch)
 	f.NativeFetchCarried = true
-	b, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
 	// a file edited by hand that doesn't parse is the user's, left as it
 	// is: read gave its last good generation, and writing that with this
 	// change over it lost the edit (sarosaka1023 on X)
@@ -1166,15 +1229,24 @@ func store(f file) error {
 		}
 		return err
 	}
-	// what each group was before this write, for its history
+	// what each group and provider was before this write: for the groups'
+	// history, and when each provider was last edited (stampEdited)
 	histMu.Lock()
-	was, known := storedGroups()
+	was, known := storedNow()
+	if known {
+		f.Providers = stampEdited(f.Providers, was.Providers, f.stamps, time.Now().UTC())
+	}
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		histMu.Unlock()
+		return err
+	}
 	if err := writeStored(p, append(b, '\n')); err != nil {
 		histMu.Unlock()
 		return err
 	}
 	if known {
-		recordGroups(was, f.Groups)
+		recordGroups(was.Groups, f.Groups)
 	}
 	histMu.Unlock()
 	pruneIcons(f)
@@ -1233,6 +1305,7 @@ func (p Provider) clone() Provider {
 	p.Keys = slices.Clone(p.Keys)
 	p.Fallback = slices.Clone(p.Fallback)
 	p.Models = slices.Clone(p.Models)
+	p.Match = slices.Clone(p.Match)
 	p.PickedFrom = slices.Clone(p.PickedFrom)
 	p.Delisted = slices.Clone(p.Delisted)
 	p.AutoInclude = slices.Clone(p.AutoInclude)
@@ -1285,6 +1358,13 @@ func (p Provider) clone() Provider {
 			m[k] = slices.Clone(v)
 		}
 		p.AccountModelsSeen = m
+	}
+	if p.AccountAdded != nil {
+		m := make(map[string][]string, len(p.AccountAdded))
+		for k, v := range p.AccountAdded {
+			m[k] = slices.Clone(v)
+		}
+		p.AccountAdded = m
 	}
 	p.RateWindows = slices.Clone(p.RateWindows)
 	p.Addresses = slices.Clone(p.Addresses)
@@ -1353,6 +1433,11 @@ func allProviders() []Provider {
 		a = withFormerPicks(a)
 		out = append(out, a)
 	}
+	if own.timed {
+		// and a provider's, its own or a signed-in account's picks
+		// (provider_off_until.go)
+		wakeProvidersDue(out, offClock())
+	}
 	return ordered(out, own.order)
 }
 
@@ -1362,8 +1447,8 @@ type ownFile struct {
 	own   []Provider
 	picks map[string]Provider
 	order []string
-	// timed: a key of own is off for a while (keysTimed), so a build
-	// looks for one whose time is up
+	// timed: a key of own, or a provider, is off for a while (keysTimed,
+	// providersTimed), so a build looks for one whose time is up
 	timed bool
 }
 
@@ -1379,7 +1464,7 @@ func ownStored() ownFile {
 	if err != nil {
 		f := load()
 		own, picks := ownOf(f)
-		return ownFile{own, picks, f.Order, keysTimed(own)}
+		return ownFile{own, picks, f.Order, keysTimed(own) || providersTimed(own, picks)}
 	}
 	return f
 }
@@ -1390,7 +1475,7 @@ func parseOwn(b []byte) (ownFile, error) {
 		return ownFile{}, err
 	}
 	own, picks := ownOf(f)
-	return ownFile{own, picks, f.Order, keysTimed(own)}, nil
+	return ownFile{own, picks, f.Order, keysTimed(own) || providersTimed(own, picks)}, nil
 }
 
 // ownOf is f's providers of the user's own, and the model picks it keeps
@@ -1429,7 +1514,9 @@ func withPicks(a, pk Provider) Provider {
 func accountSettings(a, pk Provider) Provider {
 	a.PickedFrom, a.Delisted, a.DelistedAt = pk.PickedFrom, pk.Delisted, pk.DelistedAt
 	a.Models, a.Unlisted, a.Off, a.Fallback, a.Routing, a.Affinity, a.KeepLogin, a.KeepLoginAs, a.Contexts, a.Family = pk.Models, pk.Unlisted, pk.Off, pk.Fallback, pk.Routing, pk.Affinity, pk.KeepLogin, pk.KeepLoginAs, pk.Contexts, pk.Family
+	a.OffUntil = pk.OffUntil // a timed stop (provider_off_until.go)
 	a.SwitchOnly, a.RestartApp, a.AutoSwitch, a.AutoSwitchSet = pk.SwitchOnly, pk.RestartApp, pk.AutoSwitch, pk.AutoSwitchSet
+	a.Isolated = pk.Isolated
 	a.Sink, a.NoModels, a.BestInFamily, a.FreeOnly = pk.Sink, pk.NoModels, pk.BestInFamily, pk.FreeOnly
 	a.NativeCompaction = pk.NativeCompaction
 	// ChatGPT's socket=, and a Copilot account's socket=off (#9074)
@@ -1442,6 +1529,7 @@ func accountSettings(a, pk Provider) Provider {
 	// plugin's provider too (isee1_1 on Discord)
 	a.Unredacted = pk.Unredacted
 	a.Proxy, a.AccountProxies, a.AccountModels, a.AccountModelsAll, a.AccountModelsSeen = pk.Proxy, pk.AccountProxies, pk.AccountModels, pk.AccountModelsAll, pk.AccountModelsSeen
+	a.AccountAdded = pk.AccountAdded
 	a.AccountCaps, a.AccountWindowCaps, a.AccountWindowAmounts = pk.AccountCaps, pk.AccountWindowCaps, pk.AccountWindowAmounts
 	a.AccountCapsPermille, a.AccountWindowCapsPermille = pk.AccountCapsPermille, pk.AccountWindowCapsPermille
 	a.CapStop, a.CapCareful = pk.CapStop, pk.CapCareful
@@ -1451,11 +1539,12 @@ func accountSettings(a, pk Provider) Provider {
 	a.AgentAccounts = pk.AgentAccounts // the account each agent uses
 	a.MaxConcurrency, a.PinUpstream = pk.MaxConcurrency, pk.PinUpstream
 	a.MaxAccounts = pk.MaxAccounts
-	a.AccountConcurrency, a.QueueLimit, a.QueueWait = pk.AccountConcurrency, pk.QueueLimit, pk.QueueWait
+	a.AccountConcurrency, a.QueueLimit, a.QueueWait, a.NoQueue = pk.AccountConcurrency, pk.QueueLimit, pk.QueueWait, pk.NoQueue
 	a.AccountWeights = pk.AccountWeights
 	a.MaxRPM = pk.MaxRPM
 	a.MaxSessions = pk.MaxSessions
 	a.MaxImages = pk.MaxImages
+	a.ImageSide = pk.ImageSide
 	// how long a request to it alone is kept while it is busy
 	a.Patience = pk.Patience
 	// and how long its replies may take to begin (FirstToken)
@@ -1463,6 +1552,9 @@ func accountSettings(a, pk Provider) Provider {
 	// how long its accounts rest out of quota, and the most they rest
 	// while they keep failing (#2008); or not at all for a limit
 	a.QuotaRest, a.QuotaResetAt, a.RestCap, a.LimitRestOff = pk.QuotaRest, pk.QuotaResetAt, pk.RestCap, pk.LimitRestOff
+	// and the most they rest for a limit, and whether one is asked again
+	// in place (#1421)
+	a.LimitRestCap, a.RetryInPlaceOff = pk.LimitRestCap, pk.RetryInPlaceOff
 	// what it bills against the official price (#819): an account's editor
 	// sets it as a key provider's does (PaulT on Discord, Codex)
 	a.PriceRate = pk.PriceRate
@@ -1664,7 +1756,7 @@ func Slug(name string) string {
 }
 
 // Save adds or replaces a provider.
-func Save(p Provider) error { return save(p, false) }
+func Save(p Provider) error { return save(p, false, stampEdits) }
 
 // SavePicks is Save of a provider whose picks (Models) the user has just
 // made, looking at its list as it is now: in an editor, the TUI's toggles
@@ -1676,9 +1768,13 @@ func Save(p Provider) error { return save(p, false) }
 // on Discord: OpenCode Go's free models, Zen's listed beside them since
 // 12-02, couldn't be unticked). Save of the same picks for anything else
 // (a rename, a proxy) keeps the list they were picked from.
-func SavePicks(p Provider) error { return save(p, true) }
+func SavePicks(p Provider) error { return save(p, true, stampEdits) }
 
-func save(p Provider, picked bool) error {
+// saveKept is Save of a change magpie made by itself, which keeps when
+// the user last edited the provider (edited.go).
+func saveKept(p Provider) error { return save(p, false, stampKept) }
+
+func save(p Provider, picked bool, stamps stampMode) error {
 	// a key given a Vertex AI provider is refused here, before normalize
 	// drops it: it would never be sent
 	if p.IsVertex() && len(p.Keys) > 0 {
@@ -1690,6 +1786,9 @@ func save(p Provider, picked bool) error {
 	}
 	p = normalize(p)
 	p.IconURL = "" // import-only: never stored
+	if !p.Off {
+		p.OffUntil = "" // a time is only an off provider's
+	}
 	// where a picture came from goes only with that picture
 	if p.IconFrom = strings.TrimSpace(p.IconFrom); !strings.HasPrefix(p.Icon, iconPrefix) {
 		p.IconFrom = ""
@@ -1804,8 +1903,10 @@ func save(p Provider, picked bool) error {
 	}
 	i := slices.IndexFunc(f.Providers, func(q Provider) bool { return q.ID == p.ID })
 	var was *Provider
+	var hadCards []string // its keys' cards, before f.Providers[i] is p
 	if i >= 0 {
 		was = &f.Providers[i]
+		hadCards = keyCardsSaved(*was)
 	}
 	p.Models, p.Delisted = goneKeptAside(p, was)
 	p.PickedFrom = listedWith(p, was, picked)
@@ -1818,6 +1919,9 @@ func save(p Provider, picked bool) error {
 		if p.Gave == nil {
 			p.Gave = was.Gave
 		}
+		// store stamps it when this changes it: an editor's copy carries
+		// the stamp it read, which a sync may have changed since
+		p.Edited = was.Edited
 		if sameStored(*was, p) {
 			// Save pressed on an editor left as it was: providers.json
 			// would be written byte for byte as it is, and its write
@@ -1832,8 +1936,19 @@ func save(p Provider, picked bool) error {
 		giveID(f.Providers, -1, p.ID, time.Now())
 		f.Providers = append(f.Providers, p)
 	}
+	f.stamps = stamps
 	if err := store(f); err != nil {
 		return err
+	}
+	if was != nil && !slices.Equal(hadCards, keyCardsSaved(p)) {
+		// its keys' plan and balance cards are read again in full next
+		// (an edited provider's balances are), not merged into the ones
+		// read before: merged by a card's refresh, a provider's one card
+		// stayed beside its keys' once it had a second key, and a key
+		// removed, switched off or given a new value kept its card
+		// (smartodoapp on X)
+		forgetPlanQuotas()
+		ForgetBalances()
 	}
 	if p.ID == "claude" {
 		// an account's proxy picked in the editor reaches Claude Code at
@@ -1883,7 +1998,9 @@ func delistedWith(p Provider, was *Provider) []string {
 //
 // A plugin's list is followed in the background too: the listing after a
 // sign-out sets aside the picks of models gone with the account
-// (plugin.OnRelisted), and an editor open meanwhile still holds them.
+// (plugin.OnRelisted), and an editor open meanwhile still holds them. So
+// is any list fetched on a schedule (KeepListsFresh), a vendor's list of
+// a provider of keys by default (KeptListEvery).
 func goneKeptAside(p Provider, was *Provider) ([]string, []string) {
 	if was == nil || len(was.Delisted) == 0 || len(p.Models) == 0 {
 		return p.Models, p.Delisted
@@ -1891,10 +2008,10 @@ func goneKeptAside(p Provider, was *Provider) ([]string, []string) {
 	plugged := false
 	if !p.IsRemoteMagpie() {
 		q, err := Find(p.ID)
-		if err != nil || !q.IsPlugin() {
+		if err != nil || !q.ListFollowed() {
 			return p.Models, p.Delisted
 		}
-		plugged = true
+		plugged = q.IsPlugin()
 	}
 	now := liveIDs(p.ID)
 	if plugged {
@@ -2475,6 +2592,7 @@ func normalize(p Provider) Provider {
 	p.AccountModels = normalAccountModels(p.AccountModels)
 	p.AccountModelsAll = normalModelsAll(p.AccountModelsAll, p.AccountModels)
 	p.AccountModelsSeen = normalModelsSeen(p.AccountModelsSeen, p.AccountModels)
+	p.AccountAdded = normalAccountModels(p.AccountAdded)
 	p.AccountCaps = normalAccountCaps(p.AccountCaps)
 	p.AccountWindowCaps = normalWindowCaps(p.AccountWindowCaps)
 	p.AccountCapsPermille = normalCapsPermille(p.AccountCapsPermille, p.AccountCaps)
@@ -2497,10 +2615,16 @@ func normalize(p Provider) Provider {
 	if RateReadHoursOK(p.RateReadHours) != "" {
 		p.RateReadHours = 0
 	}
-	if len(p.Models) > 0 {
+	p.Match = cleanMatch(p.Match)
+	if p.picking() {
 		p.NoModels = false // a pick is no longer Select none
+		if p.DecideOnly() {
+			// Bailian's decision model picked by the id it had before
+			// 12-15 is the one it has now (DecideModelSent)
+			p.Models = p.currentPicks(p.Models)
+		}
 	}
-	if len(p.Models) > 0 || p.NoModels {
+	if p.picking() || p.NoModels {
 		p.BestInFamily = false // nor Best in family
 		p.FreeOnly = false     // nor Free only
 	}
@@ -2606,6 +2730,12 @@ func normalize(p Provider) Provider {
 	if p.Decide == "" {
 		p.Decide = p.googleDecisions()
 	}
+	// one asked at NVIDIA NIM's hosted API, the nvidia preset's or a
+	// custom one at its host, answers Perplexity's decider at its
+	// /v1/decisions on the same key (#9634)
+	if p.Decide == "" {
+		p.Decide = p.nvidiaDecisions()
+	}
 	if p.Routing != Ordered && p.Routing != Rotate && p.Routing != LeastUsed && p.Routing != Pace && p.Routing != Weighted && p.Routing != FreeFirst && p.Routing != Fastest && p.Routing != Drain && p.Routing != PaceDrain && !PluginRouting(p.Routing) {
 		p.Routing = ""
 	}
@@ -2628,10 +2758,12 @@ func normalize(p Provider) Provider {
 	p.MaxRPM = min(max(p.MaxRPM, 0), MaxRPMLimit)
 	p.MaxSessions = min(max(p.MaxSessions, 0), MaxSessionsLimit)
 	p.MaxImages = normalMaxImages(p.MaxImages)
+	p.ImageSide = NormalImageSide(p.ImageSide)
 	p.QuotaRest = min(max(p.QuotaRest, 0), MaxQuotaRest)
 	if p.RestCap != RestCapOff {
 		p.RestCap = min(max(p.RestCap, 0), MaxQuotaRest)
 	}
+	p.LimitRestCap = min(max(p.LimitRestCap, 0), MaxQuotaRest)
 	if _, err := ParseResetAt(p.QuotaResetAt); err != nil {
 		p.QuotaResetAt = ""
 	}
@@ -3336,7 +3468,8 @@ func SetOff(id string, off bool) error {
 	if err != nil {
 		return err
 	}
-	p.Off = off
+	// by hand: on, or off until switched on again, keeps no time
+	p.Off, p.OffUntil = off, ""
 	return Save(*p)
 }
 
