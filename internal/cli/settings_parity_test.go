@@ -369,6 +369,9 @@ var notYet = map[string]string{
 	"POST /api/settings/full-context":            S2, // api.go
 	"POST /api/settings/github-token":            S2, // api.go
 	"POST /api/settings/guide":                   W,  // api.go
+	"POST /api/usefor":                           W,  // usefor.go: the sidebar's pages, by what the user does with magpie
+	"POST /api/usefor/hint":                      W,  // usefor.go: the Agents page's offer put away
+	"POST /api/usefor/show":                      W,  // usefor.go: a page brought back to the sidebar
 	"POST /api/settings/join":                    S2, // join.go: the join password, set or turned off
 	"POST /api/settings/log/reveal":              W,  // api.go
 	"POST /api/settings/login":                   S2, // api.go
@@ -394,7 +397,6 @@ var notYet = map[string]string{
 	"POST /api/settings/reveal":                  W,  // api.go
 	"POST /api/settings/open-window":             S2, // api.go: whether a plain open of magpie shows its window, General's Advanced
 	"POST /api/settings/group-tokens":            S2, // api.go: every routing group's Tokens row, hidden by its right-click Hide this line
-	"POST /api/settings/providers-foot-add":      S2, // api.go: General's Advanced Add button under the provider list
 	"POST /api/settings/name-links":              S2, // api.go: whether Routing's names open their settings, General's Advanced
 	"POST /api/settings/savings":                 S2, // api.go: what the routing groups saved, its small cards alone, turned off by their ×, and the Routing groups page's panel alone, by its Hide
 	"POST /api/settings/search-all":              S2, // api.go

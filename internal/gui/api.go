@@ -577,6 +577,11 @@ type settingsJSON struct {
 	// PanelKeys is whether the quick panel's shortcut can be set here
 	// (panelkey.go)
 	PanelKeys panelKeysJSON `json:"panelKeys"`
+	// UseForHidden are the sidebar's pages the user's picks leave out
+	// (usefor.go), and UseForBack those in use the picks leave out, kept
+	// and told once
+	UseForHidden []string `json:"useForHidden"`
+	UseForBack   []string `json:"useForBack"`
 	// PublicURL is MAGPIE_PUBLIC_URL while other machines are let in
 	// (shared, or MAGPIE_ADDR on the network): where they reach the
 	// gateway, shown beside the local address agents here are pointed at
@@ -1094,6 +1099,7 @@ func settingsState() settingsJSON {
 	s.NameEnv = settings.EnvName()
 	s.Log = tilde(applog.Current())
 	s.Builtins = builtinsState()
+	s.UseForHidden, s.UseForBack = useForHidden(s.Settings, s.Builtins)
 	s.PanelKeys = panelKeysState()
 	s.OnNetwork = gateway.OnNetwork()
 	s.InContainer = s.OnNetwork && gateway.InContainer()
@@ -1553,11 +1559,6 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		if s.NoGroupTokens {
 			boot["noGroupTokens"] = true
 		}
-		// and Providers' Add provider at the list's foot, there at the
-		// first paint
-		if s.ProvidersFootAdd {
-			boot["providersFootAdd"] = true
-		}
 		// and Routing's names left plain words, so the first drawing has
 		// no underline to take back (routing/client.js nameLinks)
 		if s.NoNameLinks {
@@ -1608,6 +1609,13 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		// before the first paint rather than after the settings come
 		list := builtinsState()
 		boot["featuresOff"] = builtinsOff(list)
+		// and the pages the user's picks leave out of the sidebar
+		// (usefor.go), gone before the first paint too, and whether to ask
+		// what the user does with magpie (a test's page, with its own
+		// boot.js, is never asked)
+		us := settings.Load()
+		boot["useForHidden"], boot["useForBack"] = useForHidden(us, list)
+		boot["useForAsk"] = !us.UseForChosen && !us.UseForHintOff
 		// and where the gateway listens, so the sidebar's line at its foot
 		// is drawn from the start, not held back until providers has come
 		// in (#1519's read waits for the agents); only this process's own,
@@ -2160,6 +2168,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	libraryRoutes(mux, w)
 	updateRoutes(mux, w)
 	whatsNewRoutes(mux)
+	useForRoutes(mux)
 	cliBehindRoutes(mux)
 	configRepairRoutes(mux, !isWeb(w))
 	gatewayFixRoutes(mux)
@@ -2615,31 +2624,6 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			return
 		}
 		s.NoGroupTokens = !*in.On
-		if err := settings.Save(s); err != nil {
-			fail(rw, err)
-			return
-		}
-		writeJSON(rw, settingsState())
-	})
-	// whether Providers' list has an Add provider at its foot as well as
-	// at its head (ProvidersFootAdd, chen on Discord, 12-16): Settings ›
-	// General › Advanced's Add button under the provider list
-	mux.HandleFunc("POST /api/settings/providers-foot-add", func(rw http.ResponseWriter, r *http.Request) {
-		var in struct{ On *bool }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			fail(rw, err)
-			return
-		}
-		if in.On == nil {
-			http.Error(rw, `send "on"`, http.StatusBadRequest)
-			return
-		}
-		s, err := settings.LoadChecked()
-		if err != nil {
-			fail(rw, err)
-			return
-		}
-		s.ProvidersFootAdd = *in.On
 		if err := settings.Save(s); err != nil {
 			fail(rw, err)
 			return

@@ -122,13 +122,6 @@ type Settings struct {
 	// /api/settings/group-tokens only; a save of the Settings page never
 	// changes it. Off means shown, as magpie opens.
 	NoGroupTokens bool `json:"noGroupTokens,omitempty"`
-	// ProvidersFootAdd brings back the Add provider button at the foot of
-	// Providers' list, which unrolls the add sheet there, under the list,
-	// beside the one at the page's head (chen on Discord, 12-16, who added
-	// in place at the list's end). Set by /api/settings/providers-foot-add
-	// only, Settings › General › Advanced; a save of the Settings page never
-	// changes it. Off, as magpie opens, has the head's button alone.
-	ProvidersFootAdd bool `json:"providersFootAdd,omitempty"`
 	// NoNameLinks makes the names that open their settings on Routing and
 	// Routing groups (a group's, a provider's, a model's: .rt-open in
 	// plugins/routing/client.js) plain words again: no underline, nothing
@@ -899,7 +892,7 @@ type Settings struct {
 	// through, its prefix put before the release's github.com URL
 	// (https://mirror.example/https://github.com/…): "" for none, which is
 	// the default — magpie names no mirror of its own. The file is still
-	// checked against the SHA-256 the release's own feed gives,
+	// checked against the SHA-256 the update feed at usemagpie.ai gives,
 	// never one from the mirror. magpie update mirror sets it.
 	UpdateMirror string `json:"updateMirror,omitempty"`
 	// UpdateChannel is which versions an update is offered: "" every
@@ -1426,6 +1419,23 @@ type Settings struct {
 	// Discord); Settings › General brings it back. Shown by default
 	// (@WJaunita45604 on X asked for them).
 	PanelArtHidden bool `json:"panelArtHidden,omitempty"`
+	// UseFor is what the user picked in "What do you want to do with
+	// magpie?" (usefor.go): the sidebar shows the pages those need, and
+	// the rest wait under More. "all" shows every page. It changes which
+	// pages show and nothing else: a built-in's switch in plugins.yml is
+	// never touched. Kept here, not in the page's storage, so the window,
+	// the tray panel and magpie web agree.
+	UseFor []string `json:"useFor,omitempty"`
+	// UseForChosen: the user picked (UseFor may be empty, the base pages
+	// alone). Until then every page shows, as it always has.
+	UseForChosen bool `json:"useForChosen,omitempty"`
+	// UseForShown are pages brought back to the sidebar after the pick:
+	// opened from More and kept, or come back by themselves once the user
+	// started using them (one toast each). A new pick starts it again.
+	UseForShown []string `json:"useForShown,omitempty"`
+	// UseForHintOff: a user from before the pick put away the Agents
+	// page's line that offers it.
+	UseForHintOff bool `json:"useForHintOff,omitempty"`
 	// CompactAt is the window told for a longer one when FullContext is
 	// off, in tokens: 0 is WorkingWindow (#876: 272K was the only one).
 	// A provider's or a model's own (ModelCompacts) comes before it.
