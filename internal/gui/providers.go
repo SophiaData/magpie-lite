@@ -1449,7 +1449,9 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 	if site := provider.StepFunSite(p); site != "" {
 		out.StepPlan = &stepPlanJSON{site, provider.StepFunSignedIn(p.ID), provider.StepFunSignInURL(site), provider.StepFunBookmarklet(), false, provider.StepPlanByKey(p)}
 	}
-	if provider.QianwenPlan(p) {
+	// Alibaba Cloud's plan in Beijing given its account's access key is
+	// read with that (alibaba_usage.go): no sign-in to offer
+	if provider.QianwenPlan(p) && !provider.QianwenByAccessKey(p) {
 		out.QianwenPlan = &qianwenPlanJSON{provider.QianwenSignedIn(p.ID), provider.QianwenAccount(p.ID)}
 	}
 	if provider.OpenCodeAccountFor(p) {
@@ -1800,13 +1802,49 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 	if p.IsRemoteMagpie() {
 		deciders = []string{}
 	}
+	var deciderSet map[string]bool
 	var unlisted []catalog.Model // decision models the vendor list lacks
 	for _, m := range p.DecisionModels() {
 		deciders = append(deciders, m.ID)
+		if deciderSet == nil {
+			deciderSet = map[string]bool{}
+		}
+		deciderSet[m.ID] = true
 		if !seen[m.ID] {
 			seen[m.ID] = true
 			unlisted = append(unlisted, m)
 		}
+	}
+	// Fold a vendor's decision-model alias in avail (Google's
+	// models/gemini-decision-<n>, Bailian's decision-model-preview) onto the
+	// canonical id in DecisionModels so the editor does not draw a duplicate
+	// chip outside deciders (Anotiaww on X).
+	var skipAlias map[string]string
+	if deciderSet != nil {
+		for _, m := range avail {
+			if sent := p.DecideModelSent(m.ID); sent != m.ID && deciderSet[sent] && p.DecidesModel(m.ID) && !p.ChatsToo(m.ID) {
+				if skipAlias == nil {
+					skipAlias = map[string]string{}
+				}
+				skipAlias[m.ID] = sent
+				if exposed[m.ID] {
+					exposed[sent] = true
+					delete(exposed, m.ID)
+				}
+			}
+		}
+	}
+	if skipAlias != nil && slices.ContainsFunc(out.Chosen, func(id string) bool { return skipAlias[id] != "" }) {
+		folded := make([]string, 0, len(out.Chosen))
+		for _, id := range out.Chosen {
+			if sent := skipAlias[id]; sent != "" {
+				id = sent
+			}
+			if !slices.Contains(folded, id) {
+				folded = append(folded, id)
+			}
+		}
+		out.Chosen = folded
 	}
 	// picks the vendor list does not know go first, so they are visible,
 	// the last one picked foremost
@@ -1834,12 +1872,15 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 			}
 		}
 	}
-	out.Models = make([]modelJSON, 0, len(front)+len(avail)+len(unlisted))
+	out.Models = make([]modelJSON, 0, len(front)+len(avail)-len(skipAlias)+len(unlisted))
 	refs = make([]string, 0, cap(out.Models))
 	for i := len(front) - 1; i >= 0; i-- {
 		out.Models = append(out.Models, named(front[i], true))
 	}
 	for _, m := range avail {
+		if skipAlias != nil && skipAlias[m.ID] != "" {
+			continue
+		}
 		out.Models = append(out.Models, named(m, exposed[m.ID]))
 	}
 	for _, m := range unlisted {
@@ -4123,6 +4164,23 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				q := withCerts(typed(*p, in, req.Proxy, req.InsecureTLS, req.HTTP1), p, req.ClientCert, req.ClientKey, req.ServerCA, req.ServerPin, req.Resolve, req.Addresses)
 				p = &q
 			}
+			// Staged per-model API picks (right-click Asked on or Model settings)
+			// apply to unsaved tests without writing settings (Anotiaww on X).
+			if (req.Typed || req.New) && len(req.ModelPrefs) > 0 {
+				var apis map[string]provider.Protocol
+				for id, pref := range req.ModelPrefs {
+					if pref.API != nil {
+						if apis == nil {
+							apis = make(map[string]provider.Protocol, len(req.ModelPrefs))
+						}
+						apis[id] = provider.Protocol(strings.ToLower(strings.TrimSpace(*pref.API)))
+					}
+				}
+				if len(apis) > 0 {
+					q := p.WithModelAPIs(apis)
+					p = &q
+				}
+			}
 			if len(req.Test) > 0 {
 				// an image model's test draws a picture, which takes longer;
 				// every key's, a minute more a key, ten at most
@@ -5039,18 +5097,28 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 		provider.CancelMistralSignIn(r.PathValue("id"))
 		rw.WriteHeader(http.StatusNoContent)
 	})
-	// the Qwen AI platform's Token Plan windows: a sign-in to the
-	// platform, approved in the user's browser, the provider's own
-	qianwenOf := func(rw http.ResponseWriter, r *http.Request) (string, bool) {
+	// the Qwen AI platform's Token Plan windows (Alibaba Cloud Bailian's
+	// in Beijing too): a sign-in to the platform, approved in the user's
+	// browser, the provider's own, or a key's own with ?ref= its id; none
+	// for a Beijing plan given its account's access key, read with that
+	qianwenOf := func(rw http.ResponseWriter, r *http.Request, ref string) (string, bool) {
 		p, err := provider.Find(r.PathValue("id"))
-		if err != nil || !provider.QianwenPlan(*p) {
+		if err != nil || !provider.QianwenPlan(*p) || provider.QianwenByAccessKey(*p) {
 			http.NotFound(rw, r)
 			return "", false
 		}
-		return p.ID, true
+		if ref = cmp.Or(ref, r.URL.Query().Get("ref")); ref == "" {
+			return p.ID, true
+		}
+		entry, err := provider.QianwenKeyEntry(p.ID, ref)
+		if err != nil {
+			http.Error(rw, err.Error(), http.StatusNotFound)
+			return "", false
+		}
+		return entry, true
 	}
 	mux.HandleFunc("POST /api/qianwen/{id}/signin", func(rw http.ResponseWriter, r *http.Request) {
-		id, ok := qianwenOf(rw, r)
+		id, ok := qianwenOf(rw, r, "")
 		if !ok {
 			return
 		}
@@ -5066,7 +5134,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 		}{u})
 	})
 	mux.HandleFunc("GET /api/qianwen/{id}/signin", func(rw http.ResponseWriter, r *http.Request) {
-		id, ok := qianwenOf(rw, r)
+		id, ok := qianwenOf(rw, r, "")
 		if !ok {
 			return
 		}
@@ -5077,7 +5145,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 		}{state, why})
 	})
 	mux.HandleFunc("POST /api/qianwen/{id}/signin/cancel", func(rw http.ResponseWriter, r *http.Request) {
-		id, ok := qianwenOf(rw, r)
+		id, ok := qianwenOf(rw, r, "")
 		if !ok {
 			return
 		}
@@ -5085,7 +5153,13 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 		rw.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /api/qianwen/{id}/signout", func(rw http.ResponseWriter, r *http.Request) {
-		id, ok := qianwenOf(rw, r)
+		// a key's ref in the body, as qianfan/{id}/signout takes it
+		var in struct{ Ref string }
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil && err != io.EOF {
+			fail(rw, err)
+			return
+		}
+		id, ok := qianwenOf(rw, r, in.Ref)
 		if !ok {
 			return
 		}

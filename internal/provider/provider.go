@@ -807,6 +807,10 @@ type Provider struct {
 	// keyPeak is the peak hours read with the key's rate (#7286), set by
 	// atKeyRate alone when it prices at that rate
 	keyPeak *keyRatePeak
+	// modelAPIs holds unsaved per-model API overrides for one in-memory
+	// operation (such as testing a model in the editor before Save); set by
+	// WithModelAPIs alone. An empty protocol clears a saved override to Auto.
+	modelAPIs map[string]Protocol
 
 	// BalanceURL, when set, is where the vendor tells what is left on a
 	// key, asked with the key the way a chat request carries it; BalancePath
@@ -2791,6 +2795,11 @@ func normalize(p Provider) Provider {
 	// and a Mistral provider saved before the preset had its Responses
 	// API, where its chat completions are (mistral_responses.go)
 	p.mistralResponsesFilled()
+	// and a Bailian Token Plan provider saved before the preset had its
+	// Responses API (#9203), where its chat completions are
+	if p.Preset == "bailian-token-plan" && p.Account == nil && p.Responses == "" && strings.EqualFold(openAIBase(p.Chat), bailianTokenPlanBase) {
+		p.Responses = bailianTokenPlanBase
+	}
 	// Azure OpenAI's resource, however its endpoint was pasted, is asked
 	// on its v1 API, chat completions and Responses both (azure.go)
 	p.azureEndpoints()
@@ -3084,7 +3093,8 @@ func (p Provider) ResponsesFirst(model string) bool {
 // ResponsesTellsCache is a provider whose Responses API says how much of
 // the prompt its cache answered (input_tokens_details.cached_tokens) and
 // what the model reasoned, while its Chat API, served by the same cache,
-// says neither: ModelScope's API-Inference, by its preset or its host
+// says neither: ModelScope's API-Inference, by its preset or its host,
+// China's or the global site's
 // (#1578, sparrowbits: Claude Desktop, translated to Chat, read 0 of 34.9M
 // tokens from cache; Codex on Responses, 94%). A translated request goes
 // there on Responses, and an agent that asks each model on one API is
@@ -3096,7 +3106,14 @@ func (p Provider) ResponsesTellsCache() bool {
 	if p.Responses == "" || p.Chat == "" {
 		return false
 	}
-	return p.Preset == "modelscope" || HostOf(p.Responses) == "api-inference.modelscope.cn"
+	return p.Preset == "modelscope" || IsModelScopeHost(HostOf(p.Responses))
+}
+
+// IsModelScopeHost is ModelScope's API-Inference host, China's
+// (modelscope.cn) or the global site's (modelscope.ai), which serve the
+// same API.
+func IsModelScopeHost(h string) bool {
+	return h == "api-inference.modelscope.cn" || h == "api-inference.modelscope.ai"
 }
 
 // MessagesFirst: a Claude model where the provider has Anthropic's Messages
