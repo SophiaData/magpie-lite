@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -155,5 +156,35 @@ func TestLatestVerifiesTheFeed(t *testing.T) {
 	bad.Assets = map[string]Asset{"a": {URL: "https://evil/a", SHA256: strings.Repeat("cd", 32)}}
 	if _, err := latestAt(context.Background(), serve(&bad), "", ""); err == nil {
 		t.Fatal("a swapped hash was taken")
+	}
+}
+
+// The feed the release workflow builds is accepted: the fixture is that
+// step's own output (checksums over the release's files, the signature over
+// "magpie release <version>\n" and those checksums, and the pair in
+// "signed"). Its files are made up; regenerate it by running the workflow's
+// "Checksums and signature" step when the key rotates.
+func TestWorkflowFeedIsAccepted(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "signed-feed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rel Release
+	if err := json.Unmarshal(b, &rel); err != nil {
+		t.Fatal(err)
+	}
+	if rel.Signed == nil {
+		t.Fatal("the feed carries no signature")
+	}
+	if err := rel.verify(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(rel.Signed.Sums, "\n") {
+		t.Fatalf("the signed list has no trailing newline: %q", rel.Signed.Sums)
+	}
+	for _, name := range []string{"magpie-cli-linux-amd64", "magpie-darwin-arm64.zip"} {
+		if _, ok := rel.Assets[name]; !ok {
+			t.Errorf("%s was dropped", name)
+		}
 	}
 }
