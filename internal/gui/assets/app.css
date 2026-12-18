@@ -1056,6 +1056,14 @@ body.window .row.agent .who .ag-cli { flex: 0 1 auto; overflow: hidden; }
 .ag-up.busy { pointer-events: none; color: var(--muted); }
 .ag-up.busy svg > * { transform-box: view-box; transform-origin: 50% 50%; animation: spin .8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .ag-up.busy svg > * { animation: none; } }
+/* an update running (agentcli.js): after the pill, for how long and the
+   last line its command printed, cut to what the row has room for */
+.ag-log .ag-t { font-variant-numeric: tabular-nums; }
+/* it takes the room left on the line and never asks for more: sized by
+   its content, a long line pushed the CLI's part under the name */
+.ag-log { flex: 1 1 auto; width: 0; min-width: 0; max-width: 360px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: var(--line-clip, hidden); text-overflow: ellipsis; cursor: default; }
+body.window .row.agent .who .ag-cli:has(> .ag-log) { flex-grow: 1; }
+@container (max-width: 250px) { body.window .row.agent .ag-log { display: none; } }
 /* Update all (#727): a line above the list once two or more agents' CLIs
    are behind, its pill like a row's */
 .ag-updates { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 2px 10px; min-height: 22px; font-size: 12.5px; color: var(--fg-2); }
@@ -4194,6 +4202,7 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .acc-line > .quota-refresh { width: 14px; margin: 0 0 0 -5px; opacity: 1; }
 .acc .aq-w { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 100%; white-space: nowrap; }
 .acc .aq-until { white-space: nowrap; }
+.acc .aq > .aq-again { flex: none; margin: -2px 0 -2px -10px; padding: 1px 6px; font-size: 10.5px; color: var(--accent); }
 /* an account's own Check in now, at its usage line's end (xwoffice_91592) */
 .acc .aq > .ci-acct { flex: none; margin: -2px 0 -2px auto; padding: 1px 7px; font-size: 10.5px; }
 .acc .aq-track { width: 54px; height: var(--px4); border-radius: 2px; background: var(--pill); overflow: hidden; }
@@ -4668,9 +4677,11 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .editor .pair.queue-row input.queue-limit { flex: none; }
 /* the method then the URL; where the column is narrow the URL takes a line of its own */
 .editor .pair.bal-ask, .editor .pair.media-ask { flex-wrap: wrap; }
-.editor .pair.bal-ask input, .editor .pair.media-ask input { flex: 1 1 160px; min-width: 0; }
+.editor .pair.bal-ask > input, .editor .pair.media-ask > input { flex: 1 1 160px; min-width: 0; }
 .editor .pair.bal-ask .segs, .editor .pair.media-ask .segs { flex: none; align-self: center; }
 .editor .pair.bal-ask > .tick { flex-basis: 100%; }
+/* a tick's checkbox in a row of fields keeps its own size: the rows' input rules match it too */
+.editor .pair label.tick > input { flex: none; }
 /* a custom provider's Quota groups (quotagroups.js): a card each, apart */
 .editor .qgs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .editor .qg { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
@@ -5189,6 +5200,9 @@ body:not(.side-nav) #view-settings .set-head.stuck::before { opacity: 1; box-sha
 body.web .row.pref.find-row { flex-wrap: nowrap; }
 body.web .row.pref.find-row > .who { flex-basis: auto; min-width: 0; }
 .find-lit { animation: flash 1.2s ease-out; border-radius: 6px; }
+/* a Plugins row looked for from its page's tab (pluginpagemenu.js), its
+   ring rounded as the list is inside its border, as Settings' rows are */
+.pm-row.find-lit { border-radius: 11px; }
 /* the tray panel has Settings' button; the window's header finds */
 body.panel #find { display: none; }
 /* Plugins › Built-in: what the list is over its rows, and a row in use
@@ -6796,14 +6810,14 @@ body .row.agent .ag-prefs .row.pref .who { display: block; }
 /* a Remote magpie's Update row (remotemagpie.js) */
 .push-update { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
 .push-update .push-go.busy { pointer-events: none; opacity: .6; }
-/* WebKitGTK draws without accelerated compositing (webkit_linux.go), so a
-   backdrop blur is redone by the CPU for its whole box on every frame: a
-   full-window modal took 25ms a frame where the same page took 16ms with none
-   (lagging scroll, Lsheng2012 on X, KDE). Each of these grounds is 92% opaque
-   or a dim, so the blur is barely seen; the Linux app draws without it. */
-body.linux .modal, body.linux .pop, body.linux.panel .profiles.open,
-body.linux:not(.side-nav) #view-settings .set-head::before,
-body.linux .action-confirm::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* WebKitGTK draws without accelerated compositing (webkit_linux.go), or on
+   integrated GPUs where every backdrop blur repaints its whole box on every
+   frame (Lsheng2012 on X, KDE; xiy1591077 on X, Linux iGPU): a full-window
+   modal took 25ms a frame against 16ms with none, and sticky headers, tooltips
+   (.set-hint), scroll capsules (.view-ends) and plugin bars (.lib-savebar,
+   .msk-onebar) all paid the same blur cost. Every ground is already 86-92%
+   opaque or a dim, so the Linux desktop app disables backdrop-filter globally. */
+body.linux *, body.linux *::before, body.linux *::after, body.linux ::backdrop { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 /* what syncs (#6428): the keys' tick under Providers; a preview's items */
 .editor.sync-form .sync-sub-tick { padding-left: 22px; }
 .editor.sync-form .sync-except { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }

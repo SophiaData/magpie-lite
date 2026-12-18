@@ -20,7 +20,7 @@ magpie.plugin("routing", (ctx) => {
     key: "routing",
     title: "Routing",
     html: `
-    <div class="row-head"><span class="label" data-t>Routing</span><span class="rt-livedot" aria-hidden="true"></span><span class="note" data-t>live, as the gateway decides</span><span class="grow"></span>
+    <div class="row-head"><button class="fold" type="button" id="rtFold" aria-expanded="true" aria-controls="rt"><span class="label" data-t>Routing</span></button><span class="rt-livedot" aria-hidden="true"></span><span class="note" data-t>live, as the gateway decides</span><span class="grow"></span>
       <button class="text rt-togroups" type="button" id="rtToGroups" data-feature="groups"><span data-t>Routing groups</span> ›</button>
       <button class="text rt-toset" type="button" id="rtToSet"><span data-t>Settings</span> ›</button>
       <button class="text rt-mask" id="rtMask" aria-pressed="false" data-tt="Mask the accounts on every page — email addresses, account names, and the addresses you gave providers — for a screenshot to share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.4 10.4 0 0 1 12 4c6.5 0 10 8 10 8a17.6 17.6 0 0 1-2.2 3.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/></svg><span data-t>Hide accounts</span></button></div>
@@ -8115,7 +8115,9 @@ function routingPage(part) {
     if (!gView().hidden) return;
     gFrom = null;
     gView().classList.remove("rt-gfrom");
+    stopSlotMorphs();
   }).observe(gView(), { attributes: true, attributeFilter: ["hidden"] });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopSlotMorphs(); });
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented || e.repeat || !gShown() || !gBack.getClientRects().length) return;
     if (gEdit || gImport || gSel || !$("#modal")?.hidden || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
@@ -8593,8 +8595,9 @@ function routingPage(part) {
   const memberOut = (accounts, id) => { const a = memberAccount(id); return a && !groupAllows(accounts, a.id) ? a : null; };
   // a decision model (Jev) is a member of a group of decision models only,
   // asked at /v1/systemone (provider/decide_group.go): it is in
-  // groups.deciders, not groups.models
-  const deciderOf = (id) => groupIndexOf().deciders.get(splitMember(id)[0]);
+  // groups.deciders, not groups.models; memberInfo.decides keeps it
+  // recognised when its provider is off or the model is unexposed (#10483)
+  const deciderOf = (id, g) => (g && memberInfoOf(g, id)?.decides) || groupIndexOf().deciders.get(splitMember(id)[0]);
   // an image model (jzw690 on X) is in groups.drawers: a group holding it
   // draws on it at the images API, and it takes no reasoning
   const drawerOf = (id) => groupIndexOf().drawers.get(id);
@@ -9862,6 +9865,22 @@ function routingPage(part) {
   // gFolded: the slot whose fold keeps itself in sight, as groupAction
   // would after a Save
   let gMorph = null, gSaved = null, gFolded = null;
+  // active slotMorph animations and their clipped slots, cancelled if the
+  // Routing groups view hides mid-morph so returning never sees a paused
+  // height animation holding the list at the editor's height (#10485)
+  const gMorphAnims = new Set(), gMorphNodes = new Set();
+  function trackSlotMorph(a, n) {
+    gMorphAnims.add(a);
+    if (n) gMorphNodes.add(n);
+    const done = () => { gMorphAnims.delete(a); if (n) { gMorphNodes.delete(n); n.style.overflow = ""; } };
+    a.finished.then(done, done);
+  }
+  function stopSlotMorphs() {
+    for (const a of [...gMorphAnims]) a.cancel();
+    gMorphAnims.clear();
+    for (const n of gMorphNodes) n.style.overflow = "";
+    gMorphNodes.clear();
+  }
   const slotKey = (n) => n.dataset?.gslot;
   function slotsOf() {
     const m = new Map(), vt = gView().getBoundingClientRect().top;
@@ -9919,7 +9938,7 @@ function routingPage(part) {
     // in at the foot about a second late)
     n.style.overflow = CSS.supports("overflow", "clip") ? "clip" : "hidden";
     const grow = n.animate([{ height: from + "px" }, { height: to + "px" }], shape);
-    grow.finished.then(() => { n.style.overflow = ""; }, () => { n.style.overflow = ""; });
+    trackSlotMorph(grow, n);
     if (!opening && top < 0) foldInSight(n, grow, from, to, top);
     if (opening) {
       // its parts come in from just above, one after another; those past
@@ -9930,11 +9949,11 @@ function routingPage(part) {
       let i = 0;
       for (const c of n.children) {
         if (pinned && c.classList.contains("bar")) continue;
-        c.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }],
-          { duration: 420, delay: 40 + Math.min(i++, 12) * 18, easing: IOS_EASE, fill: "backwards" });
+        trackSlotMorph(c.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }],
+          { duration: 420, delay: 40 + Math.min(i++, 12) * 18, easing: IOS_EASE, fill: "backwards" }));
       }
     } else {
-      for (const c of n.children) c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 90, easing: "ease-out", fill: "backwards" });
+      for (const c of n.children) trackSlotMorph(c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 90, easing: "ease-out", fill: "backwards" }));
     }
   }
   // foldInSight: an editor folded from its foot (Save and Cancel are there)
@@ -9951,7 +9970,7 @@ function routingPage(part) {
     let s0, target;
     const step = () => {
       if (s0 === undefined) { s0 = view.scrollTop; target = s0 + top; }
-      if (!n.isConnected) return;
+      if (!n.isConnected || !gShown() || grow.playState === "idle") return;
       const p = grow.playState === "finished" ? 1 : Math.min(1, Math.max(0, (from - n.getBoundingClientRect().height) / (from - to)));
       view.scrollTop = s0 + (target - s0) * p;
       if (p < 1 && grow.playState === "running") requestAnimationFrame(step);
@@ -13225,7 +13244,7 @@ function routingPage(part) {
         // (blank), or one of its own whatever the agent asks. A group in
         // it reasons as it says.
         // a decision model reasons at no level of the group's or its own
-        if (!s && !deciderOf(id) && !makesOf(id, g)) {
+        if (!s && !deciderOf(id, g) && !makesOf(id, g)) {
           const [model, fixed, acct] = splitMember(id);
           // the member at a level ("" the group's), on its own account still
           const at = (v) => memberId(model, v, acct);
@@ -13450,7 +13469,7 @@ function routingPage(part) {
       // conversations (provider.cleanDecisionGroup): one holding either
       // is offered more of the same, an empty one both. A group of
       // decision models is never in another: it holds no conversation
-      const decides = d.members.some((m) => !subOf(m) && deciderOf(m)), chats = d.members.some((m) => subOf(m) || !deciderOf(m));
+      const decides = d.members.some((m) => !subOf(m) && deciderOf(m, g)), chats = d.members.some((m) => subOf(m) || !deciderOf(m, g));
       const subs = decides ? [] : groups.groups.filter((x) => !x.hidden && !x.decides && x.id !== g?.id && !(g && x.holds?.includes(g.id)))
         .map((x) => ({ value: "group/" + x.id, label: x.name, note: noted("group/" + x.id, "group/" + x.id), icons: groupIcons(x), group: ROUTING_GROUPS, ref: "group/" + x.id }));
       // free: the vendor's word, zero: listed at $0 there (jiangguochao666 on X)
@@ -15175,10 +15194,80 @@ function routingPage(part) {
   // with the stage in sight at the top, the view stays as it is. The
   // routing groups sat below them until they had a page of their own.
   const rv = $("#view-routing");
-  keepInView(rv, () => {
+  const reading = () => {
     const mid = rv.getBoundingClientRect().top + rv.clientHeight / 2;
     return hist.offsetParent && hist.getBoundingClientRect().top <= mid ? hist : null;
-  });
+  };
+  keepInView(rv, reading);
+  // Kept there, scrolled down to the lists, the page still jumped and
+  // flickered (Jiabubu on Discord): each change of height above them moved
+  // the scroll to keep them in place, a frame late in WebKit, and at the
+  // page's end a list shrinking for a moment pulled the page up to its new
+  // end. While the reader is down at the lists, what is above them and the
+  // lists' own room are held at the tallest they reach, so nothing on the
+  // page moves; they are given back once what is above the lists is out of
+  // sight below (scrolled up to the stage), where it shrinks unseen. What
+  // the reader does to the lists themselves (a filter, Show more, a fold)
+  // takes the room it takes.
+  let roomHeld = false;
+  const roomOf = (e) => {
+    if (e.hidden || !e.offsetParent) return;
+    // min-height is the border box's, as every box's size is here
+    // (box-sizing: border-box), else the content's
+    const cs = getComputedStyle(e);
+    let h = e.getBoundingClientRect().height;
+    if (cs.boxSizing !== "border-box") {
+      h -= (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    }
+    if (h > (parseFloat(e.style.minHeight) || 0) + .5) e.style.minHeight = h + "px";
+  };
+  const giveRoom = (e) => { if (e.style.minHeight) e.style.minHeight = ""; };
+  const holdRoom = () => {
+    if (!shown()) return;
+    if (!roomHeld && reading()) roomHeld = true;
+    else if (roomHeld && more.getBoundingClientRect().top >= rv.getBoundingClientRect().bottom) { roomHeld = false; giveRoom(box); giveRoom(more); }
+    if (roomHeld) { roomOf(box); roomOf(more); }
+  };
+  rv.addEventListener("scroll", holdRoom, { passive: true });
+  // grown, the room held grows with it: read after the layout, before the
+  // paint, so a part shrinking after never shows
+  const grown = new ResizeObserver(() => { if (roomHeld) holdRoom(); });
+  grown.observe(box);
+  grown.observe(more);
+  addEventListener("resize", () => { if (roomHeld) { giveRoom(box); giveRoom(more); holdRoom(); } });
+  const readerMade = () => {
+    if (!roomHeld) return;
+    giveRoom(more);
+    requestAnimationFrame(() => requestAnimationFrame(holdRoom));
+  };
+  for (const k of ["click", "input", "change", "keydown"]) more.addEventListener(k, readerMade, { passive: true });
+
+  // Routing's head folds the stage, its story and figures away, to read
+  // the requests alone (Jiabubu on Discord), and it stays folded as the
+  // reader left it
+  const foldRt = $("#rtFold");
+  let rtFolded = false;
+  try { rtFolded = localStorage.getItem("magpie.routingStageFolded") === "1"; } catch {}
+  const showFold = () => {
+    if (box.hidden !== rtFolded) box.hidden = rtFolded;
+    foldRt.setAttribute("aria-expanded", String(!rtFolded));
+    const say = rtFolded ? "Show the live routing" : "Fold the live routing away";
+    foldRt.dataset.tt = foldRt.dataset.enTitle = say;
+    foldRt.title = t(say);
+  };
+  if (foldRt) {
+    foldRt.append(svg(CHEV_R, 11, 1.6));
+    showFold();
+    foldRt.onclick = () => {
+      rtFolded = !rtFolded;
+      try { localStorage.setItem("magpie.routingStageFolded", rtFolded ? "1" : "0"); } catch {}
+      roomHeld = false;
+      giveRoom(box); giveRoom(more);
+      showFold();
+      if (!rtFolded) renderAll();
+      backToReader(rv);
+    };
+  }
 
   // ---------- the tray panel's Routing tab ----------
   // The gateway's latest requests, as they come, from the same trace the

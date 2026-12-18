@@ -1292,9 +1292,10 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		}
 		s.subscription.abortAll()
 		close(s.sessionsSaved)
-		provider.FlushServed() // what answered last, kept for the next start and the CLI
-		flushSticks()          // who answered which conversation, for the next start or the magpie handed over to
-		redact.FlushSent()     // how each text sent was masked, so the next start sends it the same
+		provider.FlushServed()       // what answered last, kept for the next start and the CLI
+		provider.FlushQuotaHistory() // the accounts' readings since the last write
+		flushSticks()                // who answered which conversation, for the next start or the magpie handed over to
+		redact.FlushSent()           // how each text sent was masked, so the next start sends it the same
 		// the MCP servers the hub started end with the gateway
 		StopHub()
 	}()
@@ -2520,6 +2521,11 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	// OpenCode's magpie plugin's (opencode_models.go)
 	if f := r.URL.Query().Get("format"); f == OpenCodeFormat || f == OpenCode2Format {
 		openCodeModels(w, r, f == OpenCode2Format)
+		return
+	}
+	// Codex's own list, at its custom provider's base_url (codexAsksList)
+	if codexAsksList(r) {
+		s.codexCatalog(w, r)
 		return
 	}
 	if waitsForList(r) {
@@ -5579,6 +5585,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			}
 		} else if n := userOutput(c.p, c.model); n > 0 {
 			attemptBody = withMaxOutput(from, attemptBody, n)
+		} else if isDshAgent(agent) {
+			attemptBody = withDshOutput(c.p, c.model, from, attemptBody)
 		}
 		// a request naming no reply limit, to an API that would cut it
 		// short (DeepSeek's 8K), asks for the model's own, relayed or
@@ -8712,7 +8720,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 			req.Header.Del("anthropic-beta")
 		}
 	}
-	if p.Account == nil && (to == provider.Responses || to == provider.Chat) && fromCodex(in) {
+	if p.Account == nil && (to == provider.Responses || to == provider.Chat) && codexSentTurn(p, in) {
 		// a relay that serves only Codex (Discord: "This account only
 		// allows Codex official clients") knows it by its User-Agent,
 		// originator and x-codex- headers, which go on as Codex sent them,
@@ -8758,7 +8766,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		// host's) is known there by them alone, and its Codex account
 		// gets them (GokoShiki on Discord). Never a key or sign-in; the
 		// Lite marker only where the body stays Lite
-		lite := liteKept(p, to, fromCodex(in), modelOf(body))
+		lite := liteKept(p, to, codexSentTurn(p, in), modelOf(body))
 		for k, vs := range in {
 			if codexHeader(k) && (lite || !strings.EqualFold(k, liteHeader)) {
 				req.Header[k] = slices.Clone(vs)
@@ -9099,11 +9107,20 @@ func hostedCodex(in http.Header) bool {
 	return false
 }
 
+// codexSentTurn says in is a Codex turn magpie keeps in Codex's own shape
+// for p: one Codex itself sent (fromCodex), or a Codex turn an app ran
+// under its own name (codexForHost) when p explicitly takes Codex's
+// requests as sent (CodexAsSent, #10447: Orca's Codex).
+func codexSentTurn(p provider.Provider, in http.Header) bool {
+	return fromCodex(in) || p.CodexAsSent && codexForHost(in)
+}
+
 // codexAsSent says a Responses request goes to p as Codex sent it, its
-// model name alone swapped: Codex's own, to a relay set codex=as-sent,
+// model name alone swapped: Codex's own, or a Codex turn an app ran under
+// its own name (codexForHost: Orca, #10447), to a relay set codex=as-sent,
 // which checks that a request is Codex's own (#1758).
 func codexAsSent(p provider.Provider, in http.Header) bool {
-	return p.CodexAsSent && p.Account == nil && fromCodex(in)
+	return p.CodexAsSent && p.Account == nil && codexSentTurn(p, in)
 }
 
 // codexClientHeader is one of the headers Codex tells itself by to an API
@@ -9246,7 +9263,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// Responses Lite's shape, its tools as an input item (#350) and its
 		// reasoning context, goes only to OpenAI; anyone else is sent what
 		// Codex sends a model that isn't Lite
-		if !liteKept(p, proto, fromCodex(r.Header), modelOf(body)) {
+		if !liteKept(p, proto, codexSentTurn(p, r.Header), modelOf(body)) {
 			body = fromLite(body)
 		}
 		// only the ChatGPT backend runs Codex's tool search as Codex sends
@@ -13317,6 +13334,11 @@ func buildFor(p provider.Provider, proto provider.Protocol, r *Request, model st
 		if proto == provider.Chat {
 			c.chatAudio = chatAudioOf(p)
 		}
+		r = &c
+	}
+	if chatPDFOn(p, proto) && anyPart(r, isPDF) && takesPDF(p.ID, model) {
+		c := *r
+		c.pdfOn = true
 		r = &c
 	}
 	if proto == provider.Anthropic && !r.serverBlocks && isDeepSeekOwnAnthropic(p, proto) && anyPart(r, isServerBlock) {
