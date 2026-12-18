@@ -282,6 +282,7 @@ var cliForRoute = map[string]string{
 }
 
 var notYet = map[string]string{
+	"GET /api/agents/cli/running":                W, // added by sync-upstream: the window's own
 	"POST /api/agent-fast":                       "magpie <agent> fast: an agent id is no top-level command",
 	"POST /api/agent-models/{id}":                A,  // agent_models.go
 	"GET /api/agents-off":                        A,  // agents_off.go
