@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/yetone/magpie/internal/appdir"
@@ -34,8 +35,8 @@ import (
 // package as Plugin and no endpoint: it is listed at the top of the
 // Plugins page's Discover (PluginPartners), never in the add sheet.
 
-// PartnersURL is where upstream keeps the list. This build lists none: it
-// is not a setting, so no list is fetched and nothing turns one on.
+// PartnersURL is where the list is kept; MAGPIE_PARTNERS moves it, and
+// MAGPIE_PARTNERS=off keeps to none.
 const PartnersURL = "https://usemagpie.ai/api/partners"
 
 // KindPartner is a partner's Kind: the add sheet lists them apart.
@@ -104,7 +105,8 @@ var (
 	partnerState   *partnerCache // nil until read from disk
 	partnerNext    time.Time     // the next fetch, when none is running
 	partnerFetches bool
-	partnerLogged  string // the failure logged last, so a long one is logged once
+	partnerLogged  string        // the failure logged last, so a long one is logged once
+	partnerGen     atomic.Uint64 // bumped whenever partnerState changes
 )
 
 // A list is fetched again after partnerEvery, so a partner added reaches
@@ -122,11 +124,17 @@ var npmPackage = lazyre.New(`^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$`)
 
 func partnerCacheFile() string { return filepath.Join(appdir.Cache(), "partners.json") }
 
-// partnersSource says where a list would come from, and this build has
-// none: it is not a setting, the environment cannot name a list, and every
-// reader below keeps to none because of it.
 func partnersSource() string {
-	return "off"
+	src := os.Getenv("MAGPIE_PARTNERS")
+	if src == "" {
+		if testing.Testing() {
+			// a test never asks the real site; one that wants a list
+			// names its own
+			return "off"
+		}
+		src = PartnersURL
+	}
+	return src
 }
 
 // Partners are the add sheet's partners listed now, in the list's order:
@@ -258,6 +266,7 @@ func loadPartners() {
 	// whatever the kept list's age. Waiting out the kept list's six hours
 	// held back a partner added minutes after it was fetched, restart or not.
 	partnerState = &c
+	partnerGen.Add(1)
 }
 
 // refreshPartners fetches the list and keeps it; on a failure the list
@@ -302,6 +311,7 @@ func refreshPartners() {
 	for _, p := range list {
 		partnerState.Seen[p.ID] = p
 	}
+	partnerGen.Add(1)
 	partnerNext = now.Add(partnerEvery)
 	savePartners()
 }
@@ -360,9 +370,6 @@ func NoticePartners(ids ...string) {
 
 // PartnerNoticed reports whether the user has been shown the partner id.
 func PartnerNoticed(id string) bool {
-	if partnersSource() == "off" {
-		return false
-	}
 	partnerMu.Lock()
 	defer partnerMu.Unlock()
 	loadPartners()
@@ -631,12 +638,40 @@ func partnerPreset(id string) *PresetDef {
 	return &d
 }
 
+// PartnerGen changes whenever the set of known partner presets changes,
+// so callers caching derived vendor tables can tell without reallocating
+// on every read.
+func PartnerGen() uint64 { return partnerGen.Load() }
+
+// PartnerPresets lists the preset of every partner known to this process
+// (listed now or seen before), excluding plugin-only partners.
+func PartnerPresets() []PresetDef {
+	if partnersSource() == "off" && !partnersHeldForTest.Load() {
+		return nil
+	}
+	partnerMu.Lock()
+	defer partnerMu.Unlock()
+	loadPartners()
+	if partnerState == nil || len(partnerState.Seen) == 0 {
+		return nil
+	}
+	out := make([]PresetDef, 0, len(partnerState.Seen))
+	for _, p := range partnerState.Seen {
+		if p.IsPlugin() {
+			continue
+		}
+		out = append(out, p.PresetDef)
+	}
+	return out
+}
+
 // resetPartners forgets the list held in memory, for tests. A fetch
 // still running would store its list over the one held after the reset,
 // so it is waited for first.
 func resetPartners() {
 	claimPartnerFetch()
 	partnerState, partnerNext, partnerFetches, partnerLogged = nil, time.Time{}, false, ""
+	partnerGen.Add(1)
 	partnerMu.Unlock()
 }
 
@@ -671,10 +706,12 @@ func PartnersForTest(ps []Partner) (restore func()) {
 	}
 	partnerState = c
 	partnersHeldForTest.Store(true)
+	partnerGen.Add(1)
 	return func() {
 		partnerMu.Lock()
 		defer partnerMu.Unlock()
 		partnerState = was
 		partnersHeldForTest.Store(false)
+		partnerGen.Add(1)
 	}
 }
