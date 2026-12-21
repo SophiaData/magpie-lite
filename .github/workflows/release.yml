@@ -170,7 +170,8 @@ jobs:
           test -x "$MNT/magpie.app/Contents/MacOS/magpie"
           test -L "$MNT/Applications"
           codesign --verify --deep --strict "$MNT/magpie.app"
-          hdiutil detach "$MNT"
+          # macOS runners can finish detaching between verification and this call.
+          hdiutil detach "$MNT" 2>/dev/null || hdiutil detach -force "$MNT" 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         with:
@@ -202,82 +203,19 @@ jobs:
           merge-multiple: true
 
       - name: The release's notes
+        env:
+          UPSTREAM_REPO: yetone/magpie
         run: |
           set -euo pipefail
-          # What this build carries: the upstream release it took, and the
-          # commits this fork added on top of the release before it.
-          python3 - <<'PY'
-          import os, subprocess
-
-          version = os.environ["VERSION"]
-          sha = os.environ["GITHUB_SHA"]
-          repo = os.environ["GH_REPO"]
-
-          def gh(*args):
-              r = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
-              if r.returncode != 0:
-                  print(f"::warning::gh {' '.join(args)} failed: {r.stderr.strip()[:200]}")
-              return r.stdout.strip() if r.returncode == 0 else ""
-
-          upstream = ""
-          log = subprocess.run(
-              ["git", "log", "-1", "--format=%s", "--grep=^upstream: "],
-              capture_output=True, text=True, encoding="utf-8")
-          if log.returncode != 0:
-              print(f"::warning::git log failed: {log.stderr.strip()[:200]}")
-          subject = log.stdout.strip()
-          if subject.startswith("upstream: "):
-              upstream = subject[len("upstream: "):]
-          else:
-              print("::warning::no 'upstream:' commit in the history: the notes leave out the upstream change")
-
-          lines = [f"magpie {version}", ""]
-          built = f"基于本仓库提交 {sha[:12]} 构建。"
-          if upstream:
-              built = f"基于本仓库提交 {sha[:12]} 构建，包含上游 {upstream} 的改动。"
-          lines += [built, ""]
-
-          if upstream:
-              body = gh("api", f"repos/yetone/magpie/releases/tags/{upstream}", "--jq", ".body")
-              if body:
-                  zh = body.split("<!-- lang:zh -->", 1)[1] if "<!-- lang:zh -->" in body else body
-                  cut = zh.find("### 安装")
-                  if cut >= 0:
-                      zh = zh[:cut]
-                  zh = zh.strip()
-                  if zh:
-                      lines += [f"## 上游变更（{upstream}）", "", zh, ""]
-
-          # The release before this one; a rerun of this version finds itself
-          # first and skips it.
-          tags = gh("api", f"repos/{repo}/releases?per_page=20", "--jq", ".[].tag_name")
-          prev = next((t for t in tags.splitlines() if t and t != f"v{version}"), "")
-          if not prev:
-              print("::warning::no earlier release found: the notes leave out this fork's commits")
-          if prev:
-              out = gh("api", f"repos/{repo}/compare/{prev}...{sha}", "--jq",
-                       '.commits[].commit.message | split("\\n")[0]')
-              commits = [c for c in out.splitlines() if c and not c.startswith("upstream: ")]
-              if commits:
-                  lines += ["## 本仓库改动", ""]
-                  lines += [f"- {c}" for c in commits[:40]]
-                  lines += [""]
-
-          lines += [
-              "本版自动更新是关闭的：不会自己检查、下载或重启。要检查更新，",
-              "在设置里点「检查」，或运行 `magpie update`。",
-              "",
-              "## 安装",
-              "",
-              "Windows：下载 `magpie-windows-amd64.exe`（ARM 机器用 `magpie-windows-arm64.exe`）。",
-              "macOS：`magpie-darwin-arm64.dmg`（Apple 芯片）或 `magpie-darwin-amd64.dmg`",
-              "（Intel），打开后把 magpie 拖进「应用程序」；`magpie update` 用的是对应的 `.zip`。",
-              "终端版：`magpie-cli-<系统>-<架构>`。",
-              "macOS 包为 ad-hoc 签名、未公证，首次打开可能被系统拦下，",
-              "在「系统设置 › 隐私与安全性」里点「仍要打开」（或右键图标选「打开」）即可。",
-          ]
-          open("notes.md", "w", encoding="utf-8").write("\n".join(lines) + "\n")
-          PY
+          # The script reads the previous published release and the upstream
+          # commits since it; it folds every upstream release in that jump
+          # into the notes, not only the newest tag's own note.
+          python3 build/release_notes.py \
+            --repo "$GH_REPO" \
+            --version "$VERSION" \
+            --sha "$GITHUB_SHA" \
+            --upstream-repo "$UPSTREAM_REPO" \
+            --out notes.md
 
       - name: Build feed.json and notes.json
         run: |

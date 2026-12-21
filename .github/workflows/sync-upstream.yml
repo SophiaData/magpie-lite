@@ -291,7 +291,10 @@ jobs:
             echo "asked Test for $sha (attempt $attempt, after run $before)"
             sleep 20
             conclusion=""
-            for i in $(seq 1 30); do
+            # A full Test run can take about 30 minutes and the completion
+            # event may arrive just after the polling boundary. Leave room for
+            # the run itself plus runner queue delay.
+            for i in $(seq 1 60); do
               run=$(gh api "repos/$GH_REPO/actions/workflows/test.yml/runs?head_sha=$sha&per_page=10" \
                 --jq "[.workflow_runs[] | select(.status == \"completed\" and .id > $before)][0] // empty")
               if [ -n "$run" ]; then
