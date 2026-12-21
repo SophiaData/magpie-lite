@@ -11,14 +11,15 @@ import (
 )
 
 // A release's files are trusted by one signature, not by the feed's word.
-// The feed (usemagpie.ai/api/latest) is only a courier: whoever can change
-// its answer, the site, a proxy, a mirror, could swap a file and the hash
-// beside it. Release CI signs "magpie release <version>\n" followed by the
-// release's SHA256SUMS with a private key that lives only as the
-// UPDATE_SIGNING_KEY secret of yetone/magpie-releases; the feed carries the
-// SHA256SUMS text and the signature (Release.Signed), and magpie checks it
-// against signingKey, below, which is built into the binary. A file's hash is
-// then the one the signed list gives, and a feed hash that differs is refused.
+// The feed (this fork's releases/latest/download/feed.json) is only a
+// courier: whoever can change its answer, a proxy, a mirror, could swap a
+// file and the hash beside it. Release CI signs "magpie release <version>\n"
+// followed by the release's SHA256SUMS with a private key that lives only as
+// the UPDATE_SIGNING_KEY secret of this fork's repository
+// (SophiaData/magpie-lite); the feed carries the SHA256SUMS text and the
+// signature (Release.Signed), and magpie checks it against signingKey, below,
+// which is built into the binary. A file's hash is then the one the signed
+// list gives, and a feed hash that differs is refused.
 //
 // Versions from firstSigned on must carry a valid signature. A build that
 // holds the key is a release from firstSigned on and only moves to a newer
@@ -27,8 +28,11 @@ import (
 // key yet) are checked by SHA-256 from the feed as before.
 
 // signingKey is the public half (base64, raw 32 bytes) of the release
-// signing key. A var for tests.
-var signingKey = "3XuYQEohIRDF+zxGQry1iXGZ1cfKYFX3vsST6GSSbYQ="
+// signing key: this fork's, not upstream's, so the releases this fork's
+// workflow signs are the ones this build trusts. The private half is the
+// UPDATE_SIGNING_KEY secret of SophiaData/magpie-lite and nowhere else. A var
+// for tests.
+var signingKey = "TCWXgV9TRb3pQndm+HK3MLJOTGjOa3JeNFxZMYJawU0="
 
 // firstSigned is the first release published with a SHA256SUMS.sig.
 const firstSigned = "0.1.3862"
