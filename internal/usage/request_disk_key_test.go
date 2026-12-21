@@ -12,7 +12,7 @@ import "testing"
 // 12-13) moved it on purpose: the sums that skipped a call of no tokens
 // are in these files. A page counting its sums' speeds in place (12-20)
 // moved it too: the sums are built in request_page.go.
-const rowSourceKey = "source aacffc5af556c432f9ac12eb9a7b051acb5256c7754cfdef3228a4983b972d69"
+const rowSourceKey = "source f5c9c999efe1e4659aad6ecb21e478de58284125bda6e95e035c5221ba979156"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and
