@@ -10,7 +10,12 @@ endif
 # A tag may hold $, ( or `, which the shell lines below would run: the
 # version keeps only what a version is spelled with.
 VERSION ?= $(or $(shell git describe --tags --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9._+-'),dev)
-LDFLAGS  = -s -w -X main.version=$(VERSION)
+# HEAPDEPTH: Go keeps every stack its heap profile sampled for good, up to
+# 128 frames each; 20 is enough to name who allocated (internal/heaprate).
+# It is read before any init and //go:debug doesn't know it, so it goes in
+# as the runtime's own default. A GODEBUG the user sets still wins.
+HEAPDEPTH = -X runtime.godebugDefault=profstackdepth=20
+LDFLAGS  = -s -w $(HEAPDEPTH) -X main.version=$(VERSION)
 TAGS     = production
 # Tags every build of the binary takes. grpcnotrace: sigstore's Rekor v2
 # client links gRPC, whose request tracing (golang.org/x/net/trace) renders
@@ -21,6 +26,11 @@ TAGS     = production
 # bindings still reach such a call. magpie never runs gRPC, and nothing
 # serves the /debug pages the tracing registers (lean_test.go).
 LEAN     = grpcnotrace
+# Android only: Skydive's WebRTC (pion) reads the network interfaces through
+# wlynxg/anet there, which names net.zoneCache by go:linkname. Go's linker
+# has refused that name since 1.23 unless told not to check, as anet's README
+# says to.
+ANDROIDLD = -checklinkname=0
 TARGETS  = darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64 android/arm64
 
 # The GUI links the platform webview through cgo, so it is built natively.
@@ -39,9 +49,10 @@ endif
 # and terminal commands, without linking GTK or Wails.
 ifeq ($(shell go env GOOS),android)
   TAGS = nogui
+  LDFLAGS += $(ANDROIDLD)
 endif
 
-.PHONY: assets-pack conpty-pair build-release build cli install test test-ui app icons release release-cli release-windows release-linux clean dev dev-once release-darwin
+.PHONY: assets-pack conpty-pair build-release build cli install test test-ui app icons release release-cli release-windows release-linux clean dev dev-once
 
 # A release build embeds the UI's files as one zip instead of the tree
 # (internal/gui/assets_packed.go): a Windows or Linux download is the raw
@@ -75,10 +86,12 @@ conpty-pair:
 # release of build/darwin/footprint-overlay.sh: with Go's own, heap Go
 # gave back stayed in Activity Monitor's Memory on macOS 27. It replaces
 # a darwin-only file, so other systems' builds are the same with it.
-OVERLAY = F=$$(sh build/darwin/footprint-overlay.sh .overlay) || exit 1;
+# overlay-go.sh: the go that takes the overlay, when go.mod's version was
+# fetched into the module cache.
+OVERLAY = P=$$(sh build/darwin/overlay-go.sh .overlay) || exit 1; export PATH="$$P$$PATH"; [ -z "$$P" ] || unset GOROOT; F=$$(sh build/darwin/footprint-overlay.sh .overlay) || exit 1;
 
-# The desktop app's release builds link the copies of Wails and go-toast
-# build/leandeps.sh makes, through its -modfile ($$M): each leaves out a
+# The desktop app's release builds link the copy of Wails
+# build/leandeps.sh makes, through its -modfile ($$M): it leaves out a
 # call of reflect that kept every exported method in the app (~9MB on
 # Windows and macOS, TestNothingKeepsEveryMethod).
 LEANDEPS = M=$$(sh build/leandeps.sh .leandeps) || exit 1;
@@ -113,7 +126,11 @@ test-ui:
 	@test -n "$(UI_TESTS)" || { echo "no GUI tests found under internal/gui/tests" >&2; exit 1; }
 	node --test --test-concurrency=$(UI_TEST_CONCURRENCY) --test-timeout=$(UI_TEST_TIMEOUT) --test-force-exit $(UI_TESTS)
 
-# macOS bundle: menu bar app with no Dock icon (LSUIElement).
+# macOS bundle: menu bar app with no Dock icon (LSUIElement). With
+# SKYDIVE_APP=1 it has Skydive's engine in it as an app of its own, which a
+# signed magpie then starts in place of itself (skydive.OwnApp). Sign that
+# one first, with build/darwin/skydive/skydive.entitlements.
+SKYDIVE  = "magpie.app/Contents/Helpers/magpie Skydive.app"
 app: build-release
 	@rm -rf magpie.app
 	@mkdir -p magpie.app/Contents/MacOS magpie.app/Contents/Resources
@@ -122,36 +139,13 @@ app: build-release
 	@cp build/darwin/Assets.car magpie.app/Contents/Resources/Assets.car
 	@cp THIRD_PARTY_NOTICES magpie.app/Contents/Resources/THIRD_PARTY_NOTICES
 	@sed 's/@VERSION@/$(VERSION)/' build/darwin/Info.plist > magpie.app/Contents/Info.plist
+ifdef SKYDIVE_APP
+	@mkdir -p $(SKYDIVE)/Contents/MacOS $(SKYDIVE)/Contents/Resources
+	$(OVERLAY) go build $$F -trimpath -ldflags="-s -w" -o $(SKYDIVE)/Contents/MacOS/magpie-skydive ./internal/skydive/app
+	@cp build/darwin/magpie.icns $(SKYDIVE)/Contents/Resources/magpie.icns
+	@sed 's/@VERSION@/$(VERSION)/' build/darwin/skydive/Info.plist > $(SKYDIVE)/Contents/Info.plist
+endif
 	@echo "  magpie.app"
-
-# macOS desktop release: bundle, ad-hoc sign, a zip for AppAsset(), and a
-# dmg for manual installs. Ad-hoc signing verifies integrity only; it does
-# not identify a developer or team, and the app is not notarized, so first
-# launch may need Gatekeeper approval.
-DARWINVER = $(shell echo $(VERSION) | sed -E 's/^v//; s/[^0-9.].*//')
-release-darwin:
-	@rm -rf dist/magpie.app
-	@mkdir -p dist/magpie.app/Contents/MacOS dist/magpie.app/Contents/Resources
-	@go build -tags "$(TAGS) $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie.app/Contents/MacOS/magpie .
-	@cp build/darwin/magpie.icns dist/magpie.app/Contents/Resources/magpie.icns
-	@cp build/darwin/Assets.car dist/magpie.app/Contents/Resources/Assets.car
-	@sed 's/@VERSION@/$(or $(DARWINVER),0.0.0)/' build/darwin/Info.plist > dist/magpie.app/Contents/Info.plist
-	@codesign --force --deep --sign - --timestamp=none dist/magpie.app
-	@codesign --verify --deep --strict dist/magpie.app
-	@ditto -c -k --sequesterRsrc --keepParent dist/magpie.app dist/magpie-darwin-$(shell go env GOARCH).zip
-	@rm -rf dist/magpie-rw.dmg dist/magpie-mnt && mkdir -p dist/magpie-mnt
-	@hdiutil create -size 4g -fs HFS+ -volname "magpie $(or $(DARWINVER),0.0.0)" -ov -type UDIF dist/magpie-rw.dmg
-	@hdiutil attach -nobrowse -readwrite -mountpoint dist/magpie-mnt dist/magpie-rw.dmg
-	@ditto dist/magpie.app dist/magpie-mnt/magpie.app
-	@codesign --verify --deep --strict dist/magpie-mnt/magpie.app
-	@ln -s /Applications dist/magpie-mnt/Applications
-	@cp build/darwin/magpie.icns dist/magpie-mnt/.VolumeIcon.icns
-	@SetFile -c icnC -a C dist/magpie-mnt || echo "  (no SetFile: the dmg keeps the plain disk icon)"
-	@sync
-	@for i in 1 2 3 4 5; do hdiutil detach dist/magpie-mnt 2>/dev/null && exit 0; sleep 2; done; hdiutil detach -force dist/magpie-mnt
-	@rm -f dist/magpie-darwin-$(shell go env GOARCH).dmg
-	@hdiutil convert dist/magpie-rw.dmg -format UDZO -o dist/magpie-darwin-$(shell go env GOARCH).dmg
-	@rm -rf dist/magpie-rw.dmg dist/magpie-mnt
 
 icons:
 	@go run build/icon/gen.go tray internal/gui/tray.png
@@ -191,8 +185,9 @@ release-cli: assets-pack conpty-pair
 	@$(OVERLAY) for t in $(TARGETS); do \
 		os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=.exe; \
 		echo "  $$os/$$arch (cli)"; \
+		ld=""; [ $$os = android ] && ld="$(ANDROIDLD)"; \
 		ht=""; if [ $$os = darwin ] || [ $$os = linux ]; then GOOS=$$os GOARCH=$$arch $(HELPER) || exit 1; ht=packedhelper; fi; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $$F -tags "nogui packedassets conptypair $$ht $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o dist/magpie-cli-$$os-$$arch$$ext . || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $$F -tags "nogui packedassets conptypair $$ht $(LEAN)" -trimpath -ldflags="$(LDFLAGS) $$ld" -o dist/magpie-cli-$$os-$$arch$$ext . || exit 1; \
 	done
 
 # The desktop app for Windows: the system WebView2 needs no cgo, so both

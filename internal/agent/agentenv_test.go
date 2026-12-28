@@ -26,6 +26,7 @@ var notAnAgent = map[string]string{
 	"USERPROFILE":           "the same, on Windows",
 	"PATH":                  "the process' own",
 	"USER":                  "the process' own",
+	"COMPUTERNAME":          "Windows' own name for the computer, which tells a local account from a domain's in the names magpie may have given its Codex table (osUserName), not a folder",
 	"XDG_CONFIG_HOME":       "magpie's own folder's, which appdir decides",
 	"XDG_DATA_HOME":         "the same",
 	"XDG_DATA_DIRS":         "the system's own data folders, where a .deb puts Lody's desktop entry; a test that reaches agent.OpenLody sets it to its own, and DeepSeek Harness Desktop's entries are read there through proc.SystemDirs",
@@ -36,6 +37,7 @@ var notAnAgent = map[string]string{
 	"MAGPIE_TRUST_PROXY":    "magpie's own: a proxy here signs its clients in (#1022)",
 	"MAGPIE_EFFORT_UPDATES": "magpie's own switch for effort updates (#617)",
 	"MAGPIE_SITE_ORIGIN":    "a site origin magpie's Omarchy theme answers, to try the site locally",
+	"MAGPIE_PARTNERS":       "where magpie's own partner list is read from (a URL, or off), not a folder",
 	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "Claude Code's behaviour flag, not an agent's folder",
 	"GIT_SSH":                  "the user's own SSH program for git, which a skill fetched with their git keeps",
 	"GIT_SSH_COMMAND":          "the same, as a command",
@@ -44,6 +46,8 @@ var notAnAgent = map[string]string{
 	"LAZYCAT_APP_DOMAIN":       "the domain LazyCat serves magpie at, which sharing offers (ac4af5823), not a folder",
 	"WSL_DISTRO_NAME":          "set inside WSL, where agy keeps its sign-in in its file and not the Secret Service (#1908), not a folder",
 	"WSL_INTEROP":              "the same",
+	"MAGPIE_CHROME":            "magpie's own: the browser its artifact check opens a page in, not an agent's folder",
+	"PLAYWRIGHT_BROWSERS_PATH": "where Playwright keeps its browsers, looked in for one to check an artifact with, not an agent's folder",
 	"DBUS_SESSION_BUS_ADDRESS": "the desktop's D-Bus session; with none agy keeps its sign-in in its file (#1908), not a folder",
 }
 

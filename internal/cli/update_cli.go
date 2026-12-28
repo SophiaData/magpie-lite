@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/settings"
+	fmt "github.com/yetone/magpie/internal/termsafe/termfmt"
 	"github.com/yetone/magpie/internal/update"
 )
 
@@ -58,10 +58,6 @@ func updateAutoCmd(args []string) error {
 		if err := settings.Save(s); err != nil {
 			return err
 		}
-	}
-	if update.AutoUpdateDisabled {
-		fmt.Println("automatic updates are off in this build", muted.Render("· magpie update or Settings' Check looks for one"))
-		return nil
 	}
 	every := "6h"
 	for k, m := range updateEveries {
@@ -120,10 +116,10 @@ func updateMirrorCmd(args []string) error {
 		return nil
 	}
 	if s.UpdateMirror == "" {
-		fmt.Println("updates are downloaded from GitHub", muted.Render("· magpie update mirror <prefix> has them come through a mirror; the checksum is still the release's own"))
+		fmt.Println("updates are downloaded from usemagpie.ai, and from GitHub when that fails", muted.Render("· magpie update mirror <prefix> has GitHub's come through a mirror; the checksum is still usemagpie.ai's"))
 		return nil
 	}
-	fmt.Println("updates are downloaded through", bold.Render(s.UpdateMirror), muted.Render("· each is checked against the release's own checksum · magpie update mirror off goes back to GitHub"))
+	fmt.Println("updates are downloaded from usemagpie.ai, and through", bold.Render(s.UpdateMirror), "when that fails", muted.Render("· each is checked against usemagpie.ai's checksum · magpie update mirror off goes back to GitHub"))
 	return nil
 }
 

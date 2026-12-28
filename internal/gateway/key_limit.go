@@ -108,14 +108,23 @@ func keyLimited(next http.Handler) http.Handler {
 			// the Anthropic and OpenAI SDKs would otherwise retry a 429 or 503
 			w.Header().Set("X-Should-Retry", "false")
 			writeError(w, protoOfPath(r.URL.Path), status, err.Error())
-			c := callerOf(r)
-			appendUsage(r, usage.Record{Time: now, Agent: c.agent, Via: c.via, Requested: model, Status: status, Rejected: true,
-				Error: err.Error(), ErrType: errType, Endpoint: r.URL.Path, Session: sessionOf(r.Header), NativeSession: nativeSessionOf(r.Header)})
+			keyTurnedAway(r, now, model, status, errType, err.Error())
 			return
 		}
 		defer release()
 		next.ServeHTTP(w, r)
 	})
+}
+
+// keyTurnedAway writes the usage row of a request its key's limit turned
+// away. Not inlined, for its row's 1 KB not to be on the stack of every
+// request that passes.
+//
+//go:noinline
+func keyTurnedAway(r *http.Request, at time.Time, model string, status int, errType, msg string) {
+	c := callerOf(r)
+	appendUsage(r, usage.Record{Time: at, Agent: c.agent, Via: c.via, Requested: model, Status: status, Rejected: true,
+		Error: msg, ErrType: errType, Endpoint: r.URL.Path, Session: sessionOf(r.Header), NativeSession: nativeSessionOf(r.Header)})
 }
 
 // withSpent is r with its caller's spent limits of some models on it
@@ -229,7 +238,7 @@ func (s *Server) keyLimit(w http.ResponseWriter, r *http.Request) {
 	// too, which count every key issued under it: "issuerLimits"
 	var issuerLimits []budget.Status
 	if who.KeyID != "" && who.Issuer != nil && len(who.Issuer.Limits()) > 0 {
-		issuerLimits = budget.All(access.Key{ID: who.Issuer.KeyID, Name: who.Issuer.KeyName, Limit: who.Issuer.Limit, More: who.Issuer.More}, limitClock())
+		issuerLimits = forHolder(budget.All(access.Key{ID: who.Issuer.KeyID, Name: who.Issuer.KeyName, Limit: who.Issuer.Limit, More: who.Issuer.More}, limitClock()))
 		out["issuerLimits"] = issuerLimits
 	}
 	// "mcp", the MCP servers and tools a key is held to (access.Key.MCP)
@@ -262,13 +271,22 @@ func (s *Server) keyLimit(w http.ResponseWriter, r *http.Request) {
 	if who.KeyID != "" && who.Issuer != nil && who.Issuer.MaxSessions > 0 {
 		out["issuerMaxSessions"] = who.Issuer.MaxSessions
 	}
+	// "skydive", how many minutes a day its Skydive sessions may go on
+	// (skydive_time.go), and its issuer's; "usedSeconds" is left out when
+	// it can't be read
+	if s := skydiveToday(&who); s != nil {
+		out["skydive"] = s
+	}
+	if s := skydiveToday(who.Issuer); s != nil {
+		out["issuerSkydive"] = s
+	}
 	if !who.Limited() {
 		writeJSON(w, 200, out)
 		return
 	}
 	var all []budget.Status
 	if len(who.Limits()) > 0 {
-		all = budget.All(access.Key{ID: who.KeyID, Name: who.KeyName, Limit: who.Limit, More: who.More}, limitClock())
+		all = forHolder(budget.All(access.Key{ID: who.KeyID, Name: who.KeyName, Limit: who.Limit, More: who.More}, limitClock()))
 	}
 	for _, st := range issuerLimits {
 		st.Issuer = true
@@ -276,6 +294,20 @@ func (s *Server) keyLimit(w http.ResponseWriter, r *http.Request) {
 	}
 	out["limited"], out["limit"], out["limits"] = true, budget.Binding(all), all
 	writeJSON(w, 200, out)
+}
+
+// forHolder is limits as the key's holder, who may be someone else on the
+// network, is told them, at /v1/magpie/me too: an "account" limit says its
+// window and not whose, the account being the owner's subscription, often
+// an email (#8362), and a usage log that can't be read isn't said where.
+func forHolder(limits []budget.Status) []budget.Status {
+	for i := range limits {
+		limits[i].Account, limits[i].UnreadFile = "", nil
+		if limits[i].Unread != "" {
+			limits[i].Unread = usage.LogUnreadable
+		}
+	}
+	return limits
 }
 
 // fullCaller: the caller may use all of this magpie, as its owner does:

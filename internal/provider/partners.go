@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/yetone/magpie/internal/appdir"
@@ -34,8 +35,8 @@ import (
 // package as Plugin and no endpoint: it is listed at the top of the
 // Plugins page's Discover (PluginPartners), never in the add sheet.
 
-// PartnersURL is where upstream keeps the list. This build lists none: it
-// is not a setting, so no list is fetched and nothing turns one on.
+// PartnersURL is where the list is kept; MAGPIE_PARTNERS moves it, and
+// MAGPIE_PARTNERS=off keeps to none.
 const PartnersURL = "https://usemagpie.ai/api/partners"
 
 // KindPartner is a partner's Kind: the add sheet lists them apart.
@@ -106,6 +107,9 @@ var (
 	partnerFetches bool
 	partnerLogged  string        // the failure logged last, so a long one is logged once
 	partnerGen     atomic.Uint64 // bumped whenever partnerState changes
+	// partnerLogoLogged is the failure logged last of each partner whose
+	// logo couldn't be fetched, by its id, until it is fetched
+	partnerLogoLogged = map[string]string{}
 )
 
 // A list is fetched again after partnerEvery, so a partner added reaches
@@ -115,6 +119,10 @@ var partnerEvery = time.Hour
 
 const partnerRetry = 10 * time.Minute
 
+// partnerLogoWait is how long one partner's logo is waited for. A var, so
+// a test can shorten it.
+var partnerLogoWait = 20 * time.Second
+
 var partnerID = lazyre.New(`^[a-z0-9][a-z0-9-]{1,40}$`)
 
 // npmPackage is an npm package's name, as the plugin store checks one
@@ -123,11 +131,17 @@ var npmPackage = lazyre.New(`^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$`)
 
 func partnerCacheFile() string { return filepath.Join(appdir.Cache(), "partners.json") }
 
-// partnersSource says where a list would come from, and this build has
-// none: it is not a setting, the environment cannot name a list, and every
-// reader below keeps to none because of it.
 func partnersSource() string {
-	return "off"
+	src := os.Getenv("MAGPIE_PARTNERS")
+	if src == "" {
+		if testing.Testing() {
+			// a test never asks the real site; one that wants a list
+			// names its own
+			return "off"
+		}
+		src = PartnersURL
+	}
+	return src
 }
 
 // Partners are the add sheet's partners listed now, in the list's order:
@@ -194,7 +208,7 @@ func PartnersNow(wait time.Duration) []Partner {
 
 // KeepPartnersFresh fetches the partner list when the magpie serving the
 // gateway starts, and again whenever it is due (every hour, ten minutes
-// after a failed fetch), whether or not a page asks for it, so a partner
+// after a failed fetch or one that left a logo out), whether or not a page asks for it, so a partner
 // added reaches an app left running within the hour, and the list kept on
 // disk is fresh for the next start.
 func KeepPartnersFresh(ctx context.Context) {
@@ -263,7 +277,8 @@ func loadPartners() {
 }
 
 // refreshPartners fetches the list and keeps it; on a failure the list
-// held stays, and it is tried again in ten minutes. When it started and
+// held stays, and it is tried again in ten minutes, as it is when a
+// partner's logo couldn't be fetched (partnerLogos). When it started and
 // how it ended are kept with the list (Tried, Error), and a failure is
 // logged once until the list is fetched again.
 func refreshPartners() {
@@ -276,10 +291,9 @@ func refreshPartners() {
 	defer cancel()
 	src := partnersSource()
 	list, err := fetchPartners(ctx, src)
-	if err == nil {
-		for i := range list {
-			list[i].Icon = partnerIcon(ctx, list[i])
-		}
+	every := partnerEvery
+	if err == nil && !partnerLogos(list) {
+		every = min(every, partnerRetry)
 	}
 	partnerMu.Lock()
 	defer partnerMu.Unlock()
@@ -305,7 +319,7 @@ func refreshPartners() {
 		partnerState.Seen[p.ID] = p
 	}
 	partnerGen.Add(1)
-	partnerNext = now.Add(partnerEvery)
+	partnerNext = now.Add(every)
 	savePartners()
 }
 
@@ -363,9 +377,6 @@ func NoticePartners(ids ...string) {
 
 // PartnerNoticed reports whether the user has been shown the partner id.
 func PartnerNoticed(id string) bool {
-	if partnersSource() == "off" {
-		return false
-	}
 	partnerMu.Lock()
 	defer partnerMu.Unlock()
 	loadPartners()
@@ -558,12 +569,50 @@ func httpsURL(s string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 
+// partnerLogos gives every partner of the list its Icon and reports
+// whether each logo is there. The logos are fetched side by side, each
+// with a wait of its own: one after another in what the list had left of
+// its 20 seconds, a slow one left those behind it out, and a partner
+// whose logo didn't come was shown with the generic icon for the hour to
+// the next fetch, with nothing logged (chen on Discord). A failure is
+// logged once until the logo is fetched.
+func partnerLogos(list []Partner) bool {
+	errs := make([]error, len(list))
+	var wg sync.WaitGroup
+	for i := range list {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), partnerLogoWait)
+			defer cancel()
+			list[i].Icon, errs[i] = partnerIcon(ctx, list[i])
+		})
+	}
+	wg.Wait()
+	all := true
+	partnerMu.Lock()
+	defer partnerMu.Unlock()
+	for i, p := range list {
+		if errs[i] == nil {
+			if partnerLogoLogged[p.ID] != "" {
+				delete(partnerLogoLogged, p.ID)
+				log.Printf("partners: %s's logo is fetched from %s", p.Name, p.IconURL)
+			}
+			continue
+		}
+		all = false
+		if msg := partnerError(errs[i]); partnerLogoLogged[p.ID] != msg {
+			partnerLogoLogged[p.ID] = msg
+			log.Printf("partners: %s's logo couldn't be fetched from %s, asked again in %s: %s", p.Name, p.IconURL, partnerRetry, msg)
+		}
+	}
+	return all
+}
+
 // partnerIcon keeps the partner's logo, through FetchIcon's checks, and
 // returns the Icon that shows it: the one kept before when it can't be
-// fetched, else the generic one.
-func partnerIcon(ctx context.Context, p Partner) string {
+// fetched, else the generic one, with why.
+func partnerIcon(ctx context.Context, p Partner) (string, error) {
 	if p.IconURL == "" {
-		return "generic"
+		return "generic", nil
 	}
 	// an icon kept from the same URL is used as it is, so an hourly fetch
 	// doesn't download it again; a partner's new logo goes at a new URL
@@ -575,17 +624,18 @@ func partnerIcon(ctx context.Context, p Partner) string {
 	if kept {
 		if f := IconFile(strings.TrimPrefix(s.Icon, iconPrefix)); f != "" {
 			if _, err := os.Stat(f); err == nil {
-				return s.Icon
+				return s.Icon, nil
 			}
 		}
 	}
-	if icon, err := fetchPartnerIcon(ctx, p.IconURL); err == nil {
-		return icon
+	icon, err := fetchPartnerIcon(ctx, p.IconURL)
+	switch {
+	case err == nil:
+		return icon, nil
+	case kept:
+		return s.Icon, err
 	}
-	if kept {
-		return s.Icon
-	}
-	return "generic"
+	return "generic", err
 }
 
 var fetchPartnerIcon = FetchIcon
@@ -667,6 +717,7 @@ func PartnerPresets() []PresetDef {
 func resetPartners() {
 	claimPartnerFetch()
 	partnerState, partnerNext, partnerFetches, partnerLogged = nil, time.Time{}, false, ""
+	clear(partnerLogoLogged)
 	partnerGen.Add(1)
 	partnerMu.Unlock()
 }

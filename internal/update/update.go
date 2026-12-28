@@ -1,6 +1,6 @@
-// Package update keeps magpie current. This build's releases are published
-// in its own GitHub repository (Repo), and feed.json in the newest one
-// describes it: its version, notes, and every file with its SHA-256.
+// Package update keeps magpie current. Builds are published as GitHub
+// releases of yetone/magpie-releases; usemagpie.ai/api/latest describes the
+// newest one: its version, notes, and every file with its SHA-256.
 //
 // The macOS app replaces its own bundle: the new zip is downloaded, checked
 // against its hash, unpacked, and accepted only if it is signed by the same
@@ -43,27 +43,11 @@ import (
 	"github.com/yetone/magpie/internal/winarm"
 )
 
-// Site is this build's home: the GitHub repository its releases are
-// published in.
-const Site = "https://github.com/SophiaData/magpie-lite"
+// Site is magpie's home; its /api/latest is the update feed.
+const Site = "https://usemagpie.ai"
 
-// Repo is the GitHub repository (owner/name) this build's releases and
-// notes come from.
-const Repo = "SophiaData/magpie-lite"
-
-// AutoUpdateDisabled is this build's own choice: it never asks for a newer
-// version by itself, on any setting. A check the user asks for (Settings'
-// Check, `magpie update`) still works.
-const AutoUpdateDisabled = true
-
-// feedAsset is a file this build's newest release carries: release.yml
-// builds the update feed and the notes feed beside the binaries, so
-// releases/latest/download always serves the newest one.
-const feedAsset = "https://github.com/" + Repo + "/releases/latest/download/"
-
-// Feed is where the newest release is described, in this build's own
-// releases. MAGPIE_UPDATE_FEED points it elsewhere, for testing an update
-// against a local server.
+// Feed is where the newest release is described. MAGPIE_UPDATE_FEED points
+// it elsewhere, for testing an update against a local server.
 func Feed() string {
 	if f := os.Getenv("MAGPIE_UPDATE_FEED"); f != "" {
 		return f
@@ -178,17 +162,9 @@ func LatestStable(ctx context.Context) (*Release, error) {
 	return latestAt(ctx, u.String(), "", settings.UpdateStable)
 }
 
-// isForkFeed matches the official release manifest with optional language
-// and channel query parameters.
-func isForkFeed(feed string) bool {
-	base, _, _ := strings.Cut(feed, "?")
-	return base == forkFeed
-}
-
+// latestAt is channel's release ("" every version) from feed, which asks
+// for it, or from GitHub as Settings' update source says (fallback.go).
 func latestAt(ctx context.Context, feed, lang, channel string) (*Release, error) {
-	if isForkFeed(feed) {
-		return latestFrom(ctx, feed, lang)
-	}
 	if githubOnly() {
 		return githubLatest(ctx, lang, channel)
 	}
@@ -219,15 +195,7 @@ func latestFrom(ctx context.Context, feed, lang string) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
-	fromFork := isForkFeed(feed)
-	var res *http.Response
-	if fromFork {
-		// The fork trusts the hashes in this manifest, so fetch it from
-		// GitHub itself. A download mirror can still serve the binary.
-		res, err = client.Do(req)
-	} else {
-		res, err = source.Do(client, req)
-	}
+	res, err := source.Do(client, req)
 	if err != nil {
 		return nil, err
 	}
@@ -242,10 +210,8 @@ func latestFrom(ctx context.Context, feed, lang string) (*Release, error) {
 	if parse(r.Version) == nil {
 		return nil, fmt.Errorf("update feed: no version")
 	}
-	if !fromFork || r.Signed != nil {
-		if err := r.verify(); err != nil {
-			return nil, fmt.Errorf("update feed: %w", err)
-		}
+	if err := r.verify(); err != nil {
+		return nil, fmt.Errorf("update feed: %w", err)
 	}
 	r.Notes = InLang(r.Notes, lang)
 	r.githubAddresses()
@@ -795,9 +761,9 @@ func openCommand(bundle string, window, quiet bool) string {
 	// shows the tray icon alone (gui.PlainOpen), and a restart with the
 	// window up brings it back
 	if window {
-		return fmt.Sprintf("open -n %s%q --args gui", g, bundle)
+		return fmt.Sprintf("open -n %s%s --args gui", g, shellQuote(bundle))
 	}
-	return fmt.Sprintf("open -n %s%q --args tray", g, bundle)
+	return fmt.Sprintf("open -n %s%s --args tray", g, shellQuote(bundle))
 }
 
 // ReplaceBinary puts the release's build for this binary where the
@@ -893,8 +859,14 @@ func binaryStage(exe string) (string, error) {
 		}
 		os.Remove(d)
 	}
+	// the download waits there for the next restart, for days maybe, and is
+	// started then: only the user may change it
 	d := filepath.Join(dir, besideStage)
-	if err := os.MkdirAll(d, 0o755); err != nil {
+	err := appdir.MkdirProgram(d)
+	if errors.Is(err, appdir.ErrOthersFolder) && os.RemoveAll(d) == nil {
+		err = appdir.MkdirProgram(d) // another account put one there
+	}
+	if err != nil {
 		return "", err
 	}
 	hide(d)
@@ -1651,6 +1623,11 @@ func busyStatus(code int) bool {
 // trying again may get through.
 func Network(err error) bool { return errors.As(err, new(*NetError)) }
 
+// fetchMax bounds what is downloaded of a file, many times what one of
+// magpie's is: a mirror that never stops sending would fill the disk before
+// the hash is asked. A var for tests.
+var fetchMax int64 = upstreamMax
+
 // fetch downloads a to path, or the rest of it when path holds the start
 // already (a try before broke off): what is there is asked for no more
 // (Range), and a host that sends the whole file again has it written from
@@ -1782,7 +1759,11 @@ func fetch(ctx context.Context, a Asset, path string) error {
 		body = &counter{r: in, done: have, total: max(total, 0), report: report}
 		report(have, max(total, 0))
 	}
-	_, err = io.Copy(f, body)
+	limit := max(fetchMax, a.Size)
+	n, err := io.Copy(f, io.LimitReader(body, limit-have+1))
+	if err == nil && have+n > limit {
+		err = fmt.Errorf("download %s: more than %d MB came, which no file of magpie's is", name, limit>>20)
+	}
 	if err == nil {
 		// on disk before it is checked and put in: a power cut just after
 		// the swap would otherwise find the name of a program whose bytes

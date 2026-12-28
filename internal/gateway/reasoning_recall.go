@@ -133,6 +133,11 @@ func (rr *reasoningRecall) recall(scope, id, name string) (*recallEntry, bool) {
 	rr.expireLocked()
 	e := rr.byCall[scope+"\x00"+id]
 	if e == nil {
+		// an id the upstream had given before (distinct_call_ids.go)
+		id = firstCallID(id)
+		e = rr.byCall[scope+"\x00"+id]
+	}
+	if e == nil {
 		return nil, false
 	}
 	for _, c := range e.calls {
@@ -432,7 +437,7 @@ func (t *recallTap) feed(b []byte) {
 		t.whole = append(t.whole, b...)
 	}
 	t.line = append(t.line, b...)
-	for {
+	for more := lineEnded(t.line, len(b)) >= 0; more; {
 		i := bytes.IndexByte(t.line, '\n')
 		if i < 0 {
 			break

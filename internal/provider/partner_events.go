@@ -80,8 +80,8 @@ func partnerCounting() bool {
 			return false
 		}
 	}
-	s := settings.Load()
-	return !s.NoStats && !s.NoUsageStats
+	_, with := settings.Counted()
+	return with
 }
 
 // livePartner reports whether id is a partner listed now, the add sheet's
@@ -211,12 +211,8 @@ func partnerSlot(id string) string {
 	return ""
 }
 
-// PartnerCounts are the counts of the days before today, to be sent. This
-// build lists no partners, so there is nothing to send.
+// PartnerCounts are the counts of the days before today, to be sent.
 func PartnerCounts(now time.Time) []PartnerCount {
-	if partnersSource() == "off" {
-		return nil
-	}
 	partnerCountMu.Lock()
 	defer partnerCountMu.Unlock()
 	c := readPartnerCounts()

@@ -230,20 +230,11 @@ type updateJSON struct {
 
 var updates = &updater{}
 
-// autoUpdatesDisabled keeps this build from ever asking for a newer
-// version by itself: no start-up check, no clock, no download, no restart.
-// The version row's Check and `magpie update` still work, so an update is
-// the user's own move.
-const autoUpdatesDisabled = update.AutoUpdateDisabled
-
 // updateDue is whether the feed is asked by itself now, the last time it
 // was asked at last: never with automatic updates off, otherwise once the
 // settings' interval is up. The settings are read again each minute, so
 // one changed (in Settings or the CLI) counts from the last check.
 func updateDue(s settings.Settings, last, now time.Time) bool {
-	if autoUpdatesDisabled {
-		return false
-	}
 	return !s.NoAutoUpdate && now.Sub(last) >= time.Duration(s.UpdateEvery)*time.Minute
 }
 
@@ -261,9 +252,6 @@ func (u *updater) start() {
 		go update.ForgetOldStaging(u.bundle) // #3965
 		// the app the last update replaced, once nothing runs from it
 		go update.KeepRetiredClear(backendCtx, u.bundle)
-	}
-	if autoUpdatesDisabled {
-		return
 	}
 	go func() {
 		time.Sleep(5 * time.Second) // let the app settle first
@@ -652,7 +640,7 @@ func (u *updater) latestStale() bool {
 // stale "latest", unless automatic updates are off. It doesn't wait for
 // the answer: the row shows checking, and reads again.
 func (u *updater) refreshLatest(s settings.Settings) {
-	if autoUpdatesDisabled || s.NoAutoUpdate {
+	if s.NoAutoUpdate {
 		return
 	}
 	u.mu.Lock()
@@ -785,7 +773,7 @@ func (u *updater) run() {
 		// an urgent release between the one waiting and the newest isn't
 		// in the newest's notes: once one is known (u.behind.Urgent) the next
 		// check downloads it
-		go u.urgentBetween(rel.Version, lang)
+		go u.urgentBetween(Version, rel.Version, lang)
 	}
 	if u.staged != "" && u.latest != nil && (err != nil || !newer || hold || wait || u.keep || u.waiting && !u.restarting || held) {
 		u.state = "ready" // what was downloaded is still the latest
@@ -824,7 +812,7 @@ func (u *updater) run() {
 		if u.behind.Urgent == "" {
 			// an urgent release between this one and the latest: its
 			// notes aren't the latest's
-			go u.urgentBetween(rel.Version, lang)
+			go u.urgentBetween(Version, rel.Version, lang)
 		}
 	}
 	switch {
@@ -1096,18 +1084,18 @@ func hookIn(h update.Hook, latest string) *hookJSON {
 	return j
 }
 
-// urgentBetween notes it when a release after this one up to latest is
+// urgentBetween notes it when a release after from, this one, up to latest is
 // urgent: a security fix a few releases back isn't in the latest's notes.
-func (u *updater) urgentBetween(latest, lang string) {
+func (u *updater) urgentBetween(from, latest, lang string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	notes, err := update.NotesBetween(ctx, Version, latest, lang)
+	notes, err := update.NotesBetween(ctx, from, latest, lang)
 	if err != nil {
 		return
 	}
 	for _, n := range notes {
 		if update.UrgentIn(n.Notes) {
-			b := update.NoteUrgent(Version, n.Version)
+			b := update.NoteUrgent(from, n.Version)
 			u.mu.Lock()
 			u.behind = b
 			u.mu.Unlock()
