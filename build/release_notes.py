@@ -168,8 +168,19 @@ def digest(releases):
     return bullets, prose
 
 
-def render_digest(releases, previous: str, current: str) -> str:
-    """Render the cumulative upstream changes as one markdown section."""
+# GitHub refuses a release body longer than 125000 characters, so a long
+# jump's notes stay under this budget instead.
+BODY_LIMIT = 120000
+
+
+def render_digest(releases, previous: str, current: str, limit: int | None = None) -> str:
+    """Render the cumulative upstream changes as one markdown section.
+
+    A long jump folds hundreds of upstream releases and can outgrow the
+    release body limit. When limit is given, the oldest prose blocks and then
+    the oldest bullets are dropped until the section fits, and a line at the
+    end says how many were left out.
+    """
     bullets, prose = digest(releases)
     chosen = [cat for cat in CATEGORIES if bullets[cat] or prose[cat]]
     if not chosen:
@@ -177,25 +188,65 @@ def render_digest(releases, previous: str, current: str) -> str:
     span = f"{previous} → {current}" if previous else current
     count = sum(len(bullets[cat]) for cat in CATEGORIES)
     counts = "、".join(f"{cat} {len(bullets[cat])} 条" for cat in CATEGORIES if bullets[cat])
-    out = [
-        f"## 上游变更（{span}）",
-        "",
-        f"汇总 {len(releases)} 个上游版本的 {count} 条变更（{counts}）。按类型归并并去掉安装说明；括号内是对应的上游版本。",
-        "",
-    ]
-    for cat in chosen:
-        out += [f"### {cat}", ""]
-        for version, area, item in bullets[cat]:
-            prefix = f"【{area}】" if area else ""
-            out.append(f"- {prefix}{item}（v{version}）")
-        if prose[cat]:
-            out += ["", "#### 详细说明", ""]
-            for version, paragraph in prose[cat]:
-                out += [f"**v{version}**", "", paragraph, ""]
-        out.append("")
-    while out and not out[-1].strip():
-        out.pop()
-    return "\n".join(out)
+    kept_bullets = {cat: list(bullets[cat]) for cat in CATEGORIES}
+    kept_prose = {cat: list(prose[cat]) for cat in CATEGORIES}
+    dropped = {"prose": 0, "bullets": 0}
+
+    def render() -> str:
+        out = [
+            f"## 上游变更（{span}）",
+            "",
+            f"汇总 {len(releases)} 个上游版本的 {count} 条变更（{counts}）。按类型归并并去掉安装说明；括号内是对应的上游版本。",
+            "",
+        ]
+        for cat in chosen:
+            items, paragraphs = kept_bullets[cat], kept_prose[cat]
+            if not items and not paragraphs:
+                continue
+            out += [f"### {cat}", ""]
+            for version, area, item in items:
+                prefix = f"【{area}】" if area else ""
+                out.append(f"- {prefix}{item}（v{version}）")
+            if paragraphs:
+                out += ["", "#### 详细说明", ""]
+                for version, paragraph in paragraphs:
+                    out += [f"**v{version}**", "", paragraph, ""]
+            out.append("")
+        if dropped["prose"] or dropped["bullets"]:
+            parts = []
+            if dropped["prose"]:
+                parts.append(f"{dropped['prose']} 条较早的详细说明")
+            if dropped["bullets"]:
+                parts.append(f"{dropped['bullets']} 条较早的变更记录")
+            out += [
+                f"> 为适应 GitHub Release 说明的长度上限，省略了 {'和'.join(parts)}；"
+                "完整的上游说明见上游的 releases。",
+                "",
+            ]
+        while out and not out[-1].strip():
+            out.pop()
+        return "\n".join(out)
+
+    text = render()
+    if limit is not None:
+        while len(text) > limit:
+            # The categories are ordered by importance and the entries within
+            # each newest first, so the tail is the least worth keeping.
+            for cat in reversed(chosen):
+                if kept_prose[cat]:
+                    kept_prose[cat].pop()
+                    dropped["prose"] += 1
+                    break
+            else:
+                for cat in reversed(chosen):
+                    if kept_bullets[cat]:
+                        kept_bullets[cat].pop()
+                        dropped["bullets"] += 1
+                        break
+                else:
+                    break
+            text = render()
+    return text
 
 
 def _gh(*args: str) -> str:
@@ -364,16 +415,14 @@ def build_notes(repo: str, version: str, sha: str, upstream_repo: str = "yetone/
             releases = releases_from_github(upstream_repo, after, upstream)
     if not releases and after != upstream:
         raise RuntimeError(f"no upstream releases found after {after} up to {upstream}")
-    if releases:
-        lines += [render_digest(releases, baseline, upstream), ""]
-
+    tail = []
     commits = fork_commits(repo, prev_tag, sha)
     if commits:
-        lines += ["## 本仓库改动", ""]
-        lines += [f"- {commit}" for commit in commits[:40]]
-        lines.append("")
+        tail += ["## 本仓库改动", ""]
+        tail += [f"- {commit}" for commit in commits[:40]]
+        tail.append("")
 
-    lines += [
+    tail += [
         "本版自动更新是关闭的：不会自己检查、下载或重启。要检查更新，",
         "在设置里点「检查」，或运行 `magpie update`。",
         "",
@@ -386,6 +435,13 @@ def build_notes(repo: str, version: str, sha: str, upstream_repo: str = "yetone/
         "macOS 包为 ad-hoc 签名、未公证，首次打开可能被系统拦下，",
         "在「系统设置 › 隐私与安全性」里点「仍要打开」（或右键图标选「打开」）即可。",
     ]
+    if releases:
+        # The digest takes what the rest of the notes leave of GitHub's limit.
+        head = "\n".join(lines) + "\n\n"
+        rest = "\n".join(tail) + "\n"
+        budget = BODY_LIMIT - len(head) - len(rest) - 2
+        lines += [render_digest(releases, baseline, upstream, limit=budget), ""]
+    lines += tail
     return "\n".join(lines) + "\n"
 
 
