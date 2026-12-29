@@ -123,7 +123,9 @@ jobs:
         include:
           - runner: macos-15-intel
             arch: amd64
-          - runner: macos-15
+          # macos-15 arm64 runners have been starved for hours at a time;
+          # macos-14 is the same arm64 image and still gets scheduled at once.
+          - runner: macos-14
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
