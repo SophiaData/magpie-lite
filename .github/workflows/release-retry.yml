@@ -1,0 +1,42 @@
+name: Release retry
+
+# GitHub's macOS pools sometimes keep a job queued until the 15-minute queue
+# cap cancels it (macos-latest and macos-15-intel both have, 2026-12-29 and
+# 2026-12-30). Nothing in the build failed, so rerunning its failed jobs is
+# the whole fix. Retry only when no job failed (a failed build, or a publish
+# that refused the build, is left for a person) and a job was cancelled.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry jobs a starved runner queue cancelled
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          attempt=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt')
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100")
+          failed=$(printf '%s' "$jobs" | jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure")] | length')
+          cancelled=$(printf '%s' "$jobs" | jq '[.jobs[] | select(.conclusion == "cancelled")] | length')
+          echo "attempt $attempt: failed=$failed cancelled=$cancelled"
+          if [ "$attempt" -ge 12 ]; then
+            echo "gave up after $attempt attempts"
+            exit 0
+          fi
+          if [ "$failed" != "0" ] || [ "$cancelled" = "0" ]; then
+            echo "not a runner-queue cancellation; leaving it for a person"
+            exit 0
+          fi
+          gh api -X POST "repos/$GH_REPO/actions/runs/$RUN_ID/rerun-failed-jobs" >/dev/null
+          echo "rerun requested"
