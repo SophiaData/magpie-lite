@@ -286,9 +286,11 @@ jobs:
           fi
           # The expected key is the one the binary is built with, read from the
           # source rather than copied here, so the two cannot drift apart.
-          want=$(sed -n 's/^var signingKey = "\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/internal/update/signed.go")
+          # The fork's key is forkSigningKey in fork.go (its init points
+          # signingKey at it); upstream's signed.go keeps upstream's key.
+          want=$(sed -n 's/^[[:space:]]*forkSigningKey = "\(.*\)"$/\1/p' "$GITHUB_WORKSPACE/internal/update/fork.go")
           if [ -z "$want" ]; then
-            echo "::error::internal/update/signed.go has no signingKey line to compare the secret with"
+            echo "::error::internal/update/fork.go has no forkSigningKey line to compare the secret with"
             exit 1
           fi
           cd dist
@@ -310,7 +312,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           pub=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64)
           if [ "$pub" != "$want" ]; then
-            echo "::error::UPDATE_SIGNING_KEY is not the key internal/update/signed.go trusts"
+            echo "::error::UPDATE_SIGNING_KEY is not the key internal/update/fork.go trusts"
             exit 1
           fi
           msg="$RUNNER_TEMP/signed-msg"
