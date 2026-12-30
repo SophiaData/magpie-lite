@@ -1,6 +1,6 @@
-// Package update keeps magpie current. This build's releases are published
-// in its own GitHub repository (Repo), and feed.json in the newest one
-// describes it: its version, notes, and every file with its SHA-256.
+// Package update keeps magpie current. Builds are published as GitHub
+// releases of yetone/magpie-releases; usemagpie.ai/api/latest describes the
+// newest one: its version, notes, and every file with its SHA-256.
 //
 // The macOS app replaces its own bundle: the new zip is downloaded, checked
 // against its hash, unpacked, and accepted only if it is signed by the same
@@ -61,9 +61,8 @@ const AutoUpdateDisabled = true
 // releases/latest/download always serves the newest one.
 const feedAsset = "https://github.com/" + Repo + "/releases/latest/download/"
 
-// Feed is where the newest release is described, in this build's own
-// releases. MAGPIE_UPDATE_FEED points it elsewhere, for testing an update
-// against a local server.
+// Feed is where the newest release is described. MAGPIE_UPDATE_FEED points
+// it elsewhere, for testing an update against a local server.
 func Feed() string {
 	if f := os.Getenv("MAGPIE_UPDATE_FEED"); f != "" {
 		return f
@@ -181,13 +180,6 @@ func LatestStable(ctx context.Context) (*Release, error) {
 	return latestAt(ctx, u.String(), "", settings.UpdateStable)
 }
 
-// isForkFeed matches the official release manifest with optional language
-// and channel query parameters.
-func isForkFeed(feed string) bool {
-	base, _, _ := strings.Cut(feed, "?")
-	return base == forkFeed
-}
-
 // newestAt is the release site (the feed) or github gives, as Settings'
 // update source says (fallback.go).
 func newestAt(ctx context.Context, site, github func(context.Context) (*Release, error)) (*Release, error) {
@@ -225,15 +217,7 @@ func latestFrom(ctx context.Context, feed, lang string) (*Release, error) {
 	// before it didn't, and asked as Go's Go-http-client: those the site
 	// gives the last release for an older macOS first, which does
 	req.Header.Set("User-Agent", "magpie")
-	fromFork := isForkFeed(feed)
-	var res *http.Response
-	if fromFork {
-		// The fork trusts the hashes in this manifest, so fetch it from
-		// GitHub itself. A download mirror can still serve the binary.
-		res, err = client.Do(req)
-	} else {
-		res, err = source.Do(client, req)
-	}
+	res, err := fetchFeed(client, req, feed)
 	if err != nil {
 		return nil, err
 	}
@@ -248,10 +232,8 @@ func latestFrom(ctx context.Context, feed, lang string) (*Release, error) {
 	if parse(r.Version) == nil {
 		return nil, fmt.Errorf("update feed: no version")
 	}
-	if !fromFork || r.Signed != nil {
-		if err := r.verify(); err != nil {
-			return nil, fmt.Errorf("update feed: %w", err)
-		}
+	if err := verifyFeed(&r, feed); err != nil {
+		return nil, fmt.Errorf("update feed: %w", err)
 	}
 	r.Notes = InLang(r.Notes, lang)
 	r.githubAddresses()

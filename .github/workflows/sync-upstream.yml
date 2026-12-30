@@ -127,8 +127,19 @@ jobs:
           git config user.email "upstream-sync@users.noreply.github.com"
           # this fork's own changes, against the upstream commit it was based
           # on; its pipelines are its own too, and a push carrying workflow
-          # files is refused to the token, so they are left as main has them
-          git diff --binary "${{ steps.check.outputs.base }}..HEAD" -- . ':(exclude).github/workflows' > /tmp/fork.patch
+          # files is refused to the token, so they are left as main has them.
+          #
+          # The update package's upstream-owned files stay out of the patch:
+          # this fork's edits in them are tiny and are re-applied by anchor
+          # instead (build/fork_hooks.py), so upstream rewriting around them
+          # cannot conflict. Everything else replays as a context diff.
+          git diff --binary "${{ steps.check.outputs.base }}..HEAD" -- . \
+            ':(exclude).github/workflows' \
+            ':(exclude)internal/update/update.go' \
+            ':(exclude)internal/update/macos.go' \
+            ':(exclude)internal/update/fallback.go' \
+            ':(exclude)internal/update/notes.go' \
+            ':(exclude)internal/update/attest.go' > /tmp/fork.patch
           files=$(grep -c '^diff --git' /tmp/fork.patch || true)
           echo "fork patch: ${files:-0} files"
           if [ "${files:-0}" -eq 0 ]; then
@@ -181,6 +192,25 @@ jobs:
               fail "[sync-upstream] 上游同步冲突：$tag" /tmp/body.md
             fi
           fi
+          # This fork's edits inside upstream's update files, re-applied by
+          # anchor on the fresh upstream tree (see build/fork_hooks.py). A
+          # missing anchor names its rule; only that rule needs a human.
+          if ! python3 build/fork_hooks.py > /tmp/hooks.log 2>&1; then
+            cat /tmp/hooks.log
+            {
+              echo "Re-applying this fork's anchors in \`internal/update\` failed on upstream \`$tag\`."
+              echo
+              echo '```'
+              cat /tmp/hooks.log
+              echo '```'
+              echo
+              echo "Fix the rule named above in \`build/fork_hooks.py\` on main, then re-run this workflow."
+              echo
+              echo "Run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            } > /tmp/body.md
+            fail "[sync-upstream] 锚点失效：$tag" /tmp/body.md
+          fi
+          cat /tmp/hooks.log
           # This fork's patch carries the fixes the upstream tree had not made
           # when it was written. When upstream makes one itself, the replayed
           # line is a duplicate map key: that line is the one vet names, and
