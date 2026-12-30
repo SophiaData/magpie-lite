@@ -25,7 +25,7 @@ header,footer{display:flex;align-items:center;position:relative;z-index:3}
 .edition{font-weight:calc(500 + var(--ui-shift, 0));font-size:14px;color:var(--soft);line-height:16px;padding-left:17px;margin-left:18px;border-left:1px solid var(--edgeLine)}
 #trail{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center}
 .pip{height:44px;padding:0 3px;position:relative}
-.pip:before{content:"";height:3px;width:clamp(22px,3vw,44px);border-radius:4px;background:var(--edgeLine);transition:background .3s}
+.pip:before{content:"";height:3px;width:var(--pip-width,clamp(22px,3vw,44px));border-radius:4px;background:var(--edgeLine);transition:background .3s}
 .pip.cover:before{width:6px;height:6px}
 .pip.hit:before{background:var(--dim)}
 .pip:hover:before,.pip[aria-current="step"]:before{background:var(--ink)}
@@ -71,6 +71,11 @@ header,footer{display:flex;align-items:center;position:relative;z-index:3}
 .copy .fine{color:var(--soft);font-size:13px;margin-top:18px}
 .wide .number{font-size:clamp(63px,min(8.45vw,calc(15 * var(--vh))),126px)}
 .wide .unit{font-size:clamp(18px,1.7vw,28px)}
+[data-page=routing] .wide .number{font-size:min(8.45vw,calc(15 * var(--vh)),126px,calc(67vw / var(--amount-width)))}
+[data-page=routing] .copy .fine{line-height:1.65;max-width:38em}
+[data-page=routing] #art{cursor:crosshair;touch-action:pinch-zoom}
+[data-page=routing] .sheetStats b{font-size:clamp(12px,3vw,20px)}
+[data-page=routing] .sheetStats>div{text-align:center;min-width:0}
 #listen{gap:10px;margin-top:clamp(20px,calc(4.3 * var(--vh)),38px);padding:0 16px;height:42px;border:1px solid var(--edgeLine);border-radius:10px;font-size:14px;font-weight:calc(520 + var(--ui-shift, 0))}
 #listen:hover{background:var(--hover)}
 #listen .sec{font-size:12px;letter-spacing:.01em;font-variant-numeric:tabular-nums;color:var(--soft)}
@@ -232,11 +237,16 @@ summary{font-size:14px;cursor:pointer}
 .outline{border:1px solid var(--edgeLine)}
 .outline:hover{background:var(--hover)}
 #privacyNote{display:flex;align-items:center;gap:6px;font-size:12px;margin-top:15px;color:var(--soft)}
-#large{background:transparent;border:0;max-width:96vw;height:auto;width:fit-content;max-height:calc(94 * var(--vh));border-radius:4px;overflow:visible}
+#large{background:var(--back);border:0;border-radius:0;max-width:none;max-height:none;width:100%;height:100%;overflow:visible}
+#large[open]{display:grid;place-items:center}
 #largeInner{position:relative}
 #large::backdrop{background:#080808aa}
-#enlargement{display:block;max-width:94vw;max-height:calc(92 * var(--vh));height:auto;width:auto;border-radius:4px}
-#closeLarge{position:absolute;right:12px;top:12px;background:var(--panel);border:1px solid var(--edgeLine)}
+#enlargement{display:block;max-width:calc(100vw - 124px);max-height:calc(92 * var(--vh));height:auto;width:auto;border-radius:4px}
+#closeLarge{position:absolute;left:calc(100% + 12px);top:0;background:var(--panel);border:1px solid var(--edgeLine)}
+@media(max-width:800px),(max-aspect-ratio:9/11){
+ #enlargement{max-width:94vw;max-height:calc(100 * var(--vh) - 124px)}
+ #closeLarge{left:auto;right:0;top:-49px}
+}
 #sound[aria-pressed=false] .bars{position:relative}
 #sound[aria-pressed=false] .bars i{height:3px}
 #sound[aria-pressed=false] .bars i:nth-child(2),#sound[aria-pressed=false] .bars i:nth-child(4){height:9px}
@@ -326,6 +336,15 @@ summary{font-size:14px;cursor:pointer}
 #review{--bar:clamp(62px,calc(9.5 * var(--vh)),96px)}
 #shell{min-height:595px;grid-template-rows:var(--bar) minmax(0,1fr) auto var(--bar)}
 #toEntry{margin:0 13px 0 -9px;width:34px;height:34px}
+/* The Mac draws its lights in points over the dialog. Keep the whole Back
+   target past them and centre the row at 26pt, as in the main window.
+   Leave the stage and the narrow layout's progress line where they are. */
+.mac-window header{--row:calc(52px / var(--zoom,1));--pip-width:clamp(18px,2.5vw,44px);padding-bottom:calc(var(--bar) - var(--row))}
+.mac-window #toEntry{margin-left:max(0px,calc(96px / var(--zoom,1) - var(--edge)))}
+.mac-window #home{font-size:18px;gap:6px;height:min(44px,var(--row));padding:0}
+.mac-window #home .logo{width:26px;height:26px}
+.mac-window .edition{font-size:13px;white-space:nowrap;padding-left:13px;margin-left:13px}
+.mac-window header button{max-height:var(--row)}
 #picture{max-width:min(calc(68 * var(--vh)),730px);right:1.5%}
 #stage{width:min(100%,1340px)}
 #copy{width:48%;margin-left:4.4%}
@@ -540,7 +559,7 @@ summary{font-size:14px;cursor:pointer}
  #studio{gap:40px;width:98%}
 }
 @media(max-height:760px) and (max-width:800px){
- [data-page=share] #shell{min-height:660px;grid-template-rows:60px minmax(0,1fr) 44px}
+ [data-page=share] #shell{--bar:60px;min-height:660px;grid-template-rows:var(--bar) minmax(0,1fr) 44px}
  .options button{height:26px}
  .privacy{padding-top:6px;margin-top:7px}
  .privacy button{height:27px;font-size:12px}
@@ -787,10 +806,12 @@ summary{font-size:14px;cursor:pointer}
 #studio .privacy button,#themeRow button{white-space:nowrap}
 @media(min-width:801px) and (max-width:1100px){
  #studio .privacy button{gap:7px;font-size:13px}
+ [data-page=routing] #copy .fine{max-width:86%}
 }
 @media(max-width:800px),(max-aspect-ratio:9/11){
  #themeRow button,#metricRow button{font-size:12px}
  #studio #sharePicks button{gap:6px}
+ [data-page=routing] .wide .number{font-size:min(14vw,calc(8 * var(--vh)),calc(136vw / var(--amount-width)))}
 }
 @media(max-width:373px){
  #themeRow button,#metricRow button{font-size:11px}

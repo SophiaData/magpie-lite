@@ -5,15 +5,14 @@ export function print(player) {
   const { N, book, favs, firstOf, hourTotal, memoryFirst, monthToken, profile } = player.values;
   const { logoShapes, view } = player;
 
-  // The 24-hour, daily, and monthly profiles bend a surface in 3D.
-  // Use fixed-colour strokes. The crossings are produced solely by projection.
+  // Fixed-colour strokes. The folds come from the spacing of the lines.
   const normalizeProfile = (values) => {
     const lo = min(...values),
       delta = max(...values) - lo;
     return values.map((v) => (delta ? (v - lo) / delta : 0.5));
   };
   const sculptures = {
-    annual: { count: 240, segments: 22, width: 2.35, lift: 0.85, roll: -0.72 },
+    annual: { count: 26, segments: 312, width: 2.2 },
     streak: {
       count: N,
       segments: 18,
@@ -46,29 +45,90 @@ export function print(player) {
       6
     );
   }
-  // The main fold is shaped only by the series the user chooses to show.
-  function annualSurface() {
-    const cost = player.composition.sharePrefs.cost && player.composition.costKnown(),
-      tokens = player.composition.sharePrefs.tokens;
-    const index = String(+cost) + String(+tokens) + String(+view.withCache);
-    const a = sculptures.annual;
-    if (a.state === index) return a;
-    const spend = cost ? normalizeProfile(profile.billing.months.map((m) => Math.log1p(m.cost))) : null;
-    const volume = tokens ? normalizeProfile(profile.months.map((m) => Math.log1p(monthToken(m)))) : null;
-    const weights = profile.months.map((m, i) => (spend && volume ? (spend[i] + volume[i]) / 2 : spend ? spend[i] : volume ? volume[i] : 0.5));
-    a.state = index;
-    a.values = weights;
-    a.field = null;
-    return a;
+  // Give cost and volume equal weight, independent of their units. A month
+  // has one position around the ring. The centre of mass of those positions
+  // tilts the print; the twice-yearly component shapes the two folds.
+  function annualProfile() {
+    const { cost, tokens } = player.composition.sharePrefs;
+    const priced = cost && player.composition.costKnown();
+    const key = [priced, tokens, tokens && view.withCache].join();
+    if (annual?.key === key) return annual;
+
+    function relative(values) {
+      const peak = max(...values);
+      return values.map((v) => (peak ? sqrt(v / peak) : 0));
+    }
+    const spend = priced && relative(profile.months.map((m) => m.cost));
+    const volume = tokens && relative(profile.months.map(monthToken));
+    const weights = profile.months.map((_, i) =>
+      spend && volume ? (spend[i] + volume[i]) / 2 : spend ? spend[i] : volume ? volume[i] : 0
+    );
+    const mass = sum(weights);
+    function moment(wave, turns) {
+      if (!mass) return 0;
+      return sum(weights.map((v, i) => v * wave((TAU * turns * (i + 0.5)) / weights.length))) / mass;
+    }
+    const x = moment(cos, 1),
+      y = moment(sin, 1),
+      h = moment(cos, 2),
+      k = moment(sin, 2);
+    // The balance within a month also matters. Never read hidden tokens,
+    // including cache tokens when they are excluded from the headline.
+    let timing = 0;
+    if (tokens && player.values.total()) {
+      for (const { list } of profile.months) {
+        for (const day of list) timing += player.values.dayToken(day.i) * sin((TAU * (day.d - 0.5)) / list.length);
+      }
+      timing /= player.values.total();
+    }
+    const radius = volume || weights,
+      lift = spend || weights,
+      meanRadius = sum(radius) / radius.length,
+      meanLift = sum(lift) / lift.length;
+    const field = Array.from({ length: sculptures.annual.segments }, (_, j) => {
+      const t = j / sculptures.annual.segments;
+      return [cyclicValue(radius, t) - meanRadius, cyclicValue(lift, t) - meanLift];
+    });
+    annual = { key, x, y, h, k, timing, field };
+    return annual;
   }
-  function profileLines(key, box, phase = 0) {
-    const shape = key === "annual" ? annualSurface() : sculptures[key],
+  let annual;
+  // Each line returns to its starting point. All lines share a smooth
+  // monthly profile, including across December / January.
+  function ring(xy, motion) {
+    const { x, y, h, k, timing, field } = annualProfile();
+    const { count, segments } = sculptures.annual;
+    const sway = sin(motion),
+      angle = 0.68 * y - 0.46 * h + 0.35 * x + timing * 0.4 + 0.16 * sway + 0.08 * (cos(2 * motion) - 1),
+      roll = 0.62 + 2 * y + 1.11 * x + 0.28 * sway,
+      fold = 0.42 + 1.6 * h - 0.86 * k + 1.37 * y + 0.56 * x + timing * 0.7 + 0.34 * sin(motion * 2),
+      C = cos(angle),
+      S = sin(angle);
+    for (let j = 0; j <= segments; j++) {
+      const t = (TAU * j) / segments,
+        [volume, spend] = field[j % segments];
+      const base = 1 + (0.17 + 0.1 * x) * cos(2 * t + roll) + 0.34 * volume + (0.08 + 0.05 * y) * sin(3 * t + roll),
+        breadth = 0.25 + 0.08 * y + 0.055 * cos(3 * t + 0.2),
+        long = cos(t),
+        short = (0.78 - 0.12 * y) * sin(t);
+      for (let i = 0; i < count; i++) {
+        const v = (2 * i) / (count - 1) - 1,
+          r = base + v * breadth,
+          u = r * long + 0.12 * v,
+          b = r * short + (0.28 + 0.13 * h) * sin(2 * t - (0.8 + 0.33 * x) * v + fold) + 0.28 * (spend - volume);
+        const n = (i * (segments + 1) + j) * 2;
+        xy[n] = u * C - b * S;
+        xy[n + 1] = u * S + b * C;
+      }
+    }
+  }
+  function project(key, xy, motion) {
+    const shape = sculptures[key],
       { count, segments, lift, roll, values } = shape;
     const along = key === "models" || key === "peak",
       samples = along ? segments + 1 : count;
     if (!shape.field) shape.field = Array.from({ length: samples }, (_, i) => cyclicValue(values, i / (along ? segments : count)));
     const field = shape.field;
-    const motion = TAU * phase - 0.46 * sin(TAU * phase);
     const sway = sin(motion),
       rise = sin(motion / 2) ** 2;
     const pitch = lift + 0.21 * sway - 0.09 * sin(2 * motion);
@@ -77,12 +137,7 @@ export function print(player) {
       slope = sin(pitch),
       C = cos(angle),
       S = sin(angle);
-    const xy = new Float32Array(count * (segments + 1) * 2);
-    let n = 0,
-      loX = Infinity,
-      loY = Infinity,
-      hiX = -Infinity,
-      hiY = -Infinity;
+    let n = 0;
     for (let i = 0; i < count; i++) {
       for (let j = 0; j <= segments; j++) {
         const u = along ? i / (count - 1) : j / segments,
@@ -93,12 +148,7 @@ export function print(player) {
         let R,
           z,
           turn = t + 0.21 * sway;
-        if (key === "annual") {
-          const a = 3 * t + 0.15 + motion,
-            arc = 1 - v * v;
-          R = 0.96 + 0.11 * cos(3 * t + 0.4) + v * (0.28 + h * 0.29) * cos(a) + d * 0.17 + arc * 0.22 * cos(a + 1.15);
-          z = 0.15 + 0.36 * sin(t * 2 + 0.4) + 0.25 * sin(3 * t + motion) + v * (0.45 + 0.1 * h) * sin(a) + d * 0.18 + arc * 0.29 * sin(a + 0.5);
-        } else if (key === "peak") {
+        if (key === "peak") {
           const a = 2 * t + 0.3 + motion;
           turn += v * 0.27 * sin(2 * t + 0.7);
           R = 1 + 0.18 * sin(3 * t) + 0.18 * d + v * (0.28 + 0.25 * h) * cos(a) + (1 - v * v) * 0.16 * sin(a + 0.3);
@@ -117,11 +167,25 @@ export function print(player) {
           py = persp * (b * C + x * S);
         xy[n++] = px;
         xy[n++] = py;
-        loX = min(loX, px);
-        hiX = max(hiX, px);
-        loY = min(loY, py);
-        hiY = max(hiY, py);
       }
+    }
+  }
+  function profileLines(key, box, phase = 0) {
+    const shape = sculptures[key],
+      { count, segments } = shape;
+    const motion = TAU * phase - 0.46 * sin(TAU * phase);
+    const xy = new Float32Array(count * (segments + 1) * 2);
+    if (key === "annual") ring(xy, motion);
+    else project(key, xy, motion);
+    let loX = Infinity,
+      loY = Infinity,
+      hiX = -Infinity,
+      hiY = -Infinity;
+    for (let i = 0; i < xy.length; i += 2) {
+      loX = min(loX, xy[i]);
+      hiX = max(hiX, xy[i]);
+      loY = min(loY, xy[i + 1]);
+      hiY = max(hiY, xy[i + 1]);
     }
     // A smooth fit keeps the camera moving through changes of aspect ratio.
     const dx = (hiX - loX) / box.w,
@@ -209,6 +273,10 @@ export function print(player) {
     if (count < 4) end += tall ? 128 : sq ? 70 : 117;
     if (!count) end += tall ? 166 : sq ? 125 : 170;
     if (!data.lead.length) start = tall ? 300 : sq ? 158 : 188;
+    if (data.savings) {
+      if (wide) return { cx: 282, cy: 248, w: 429, h: 284 };
+      return { cx: 778, cy: (start + end) * 0.5, w: 492, h: min(492, end - start) };
+    }
     if (wide) return { cx: 282, cy: 343, w: 483, h: 452 };
     return { cx: 540, cy: (start + end) * 0.5, w: tall ? 926 : 934, h: end - start };
   }
@@ -220,7 +288,7 @@ export function print(player) {
     const grid = paperGrid();
     const { w, h, side, head, wide, sq, tall, hero, label, foot } = grid;
     const data = player.composition.compose(),
-      { lead, people, rows, year, note, badge } = data;
+      { lead, savings, people, rows, year, note, badge } = data;
     const cw = round(w * scale),
       ch = round(h * scale);
     if (canvas.width !== cw || canvas.height !== ch) {
@@ -366,7 +434,17 @@ export function print(player) {
         text(badge, x, head, wide ? 23 : tall ? 31 : 29, 461, "right", x - side - logoSize * 5.8, dim, -0.015);
       }
       headline();
-      drawSculpture(c, player.composition.look, surfaceGrid(grid, data), phase, fg);
+      const box = surfaceGrid(grid, data);
+      drawSculpture(c, player.composition.look, box, phase, fg);
+      if (savings) {
+        const x = wide ? box.cx : side,
+          y = wide ? 495 : box.cy,
+          align = wide ? "center" : "left",
+          span = wide ? 451 : 404;
+        text(savings.name, x, y - (wide ? 52 : 87), wide ? 24 : 36, 480, align, span, dim, -0.016);
+        text(savings.n, x, y + (wide ? 15 : 39), wide ? 69 : 114, 550, align, span, fg, -0.054);
+        text(savings.basis, x, y + (wide ? 55 : 112), wide ? 20 : 27, 460, align, span, dim, -0.012);
+      }
       signatures();
     }
     function bars(values, x, y, width, height, loop) {
@@ -374,22 +452,23 @@ export function print(player) {
       const bin = values.length > 100 ? 4 : 1;
       const reduced = Math.ceil(values.length / bin);
       const data = Array.from({ length: reduced }, (_, i) => sum(values.slice(i * bin, (i + 1) * bin)));
-      const peak = max(1, ...data),
+      const signed = data.some((v) => v < 0);
+      const peak = max(1, ...data.map(abs)),
         dx = width / reduced;
       const beat = (((phase * 3) % 1) * 1.45 - 0.22) * reduced;
       c.save();
       c.lineCap = "round";
       c.strokeStyle = fg;
       for (let i = 0; i < reduced; i++) {
-        const v = sqrt(data[i] / peak);
+        const v = sqrt(abs(data[i]) / peak);
         const focus = loop ? smooth(1 - abs(i - beat) / max(2.5, reduced * 0.13)) : 0;
         const len = max(1.5, v * height * 0.43);
         c.lineWidth = min(dx * 0.49, 6) * (1 + 0.65 * focus);
         c.globalAlpha = clamp(v ? 0.46 + 0.54 * v + focus * 0.47 : 0.18 + focus * 0.42);
         c.beginPath();
         const X = x + (i + 0.5) * dx;
-        c.moveTo(X, y - len);
-        c.lineTo(X, y + len);
+        c.moveTo(X, y - (signed && data[i] < 0 ? 0 : len));
+        c.lineTo(X, y + (signed && data[i] > 0 ? 0 : len));
         c.stroke();
       }
       c.restore();
@@ -398,6 +477,7 @@ export function print(player) {
       if (key === "time") return hourTotal;
       if (favs[key]) return favs[key].series;
       if (key === "cost") return profile.billing.months.map((m) => m.cost);
+      if (key === "savings") return profile.months.map((m) => m.routing.net);
       if (key === "tokens") return profile.months.map((m) => monthToken(m));
       if (key === "calls" || key === "days") return profile.months.map((m) => m[key]);
       const start = player.values.memoryKeys.includes(key) ? memoryFirst : firstOf[key];
