@@ -1,0 +1,21 @@
+{
+ "version": "0.4.26",
+ "notes": "n",
+ "url": "u",
+ "assets": {
+  "magpie-cli-linux-amd64": {
+   "url": "https://example/magpie-cli-linux-amd64",
+   "size": 10,
+   "sha256": "ea88477aa546d5d8cd397c340818b5dab0af14f0b4acf356d4e2d62f3b8b5338"
+  },
+  "magpie-darwin-arm64.zip": {
+   "url": "https://example/magpie-darwin-arm64.zip",
+   "size": 3,
+   "sha256": "4a70fe9aa6436e02c2dea340fbd1e352e4ef2d8ce6ca52ad25d4b95471fc8bf2"
+  }
+ },
+ "signed": {
+  "sums": "ea88477aa546d5d8cd397c340818b5dab0af14f0b4acf356d4e2d62f3b8b5338  magpie-cli-linux-amd64\n4a70fe9aa6436e02c2dea340fbd1e352e4ef2d8ce6ca52ad25d4b95471fc8bf2  magpie-darwin-arm64.zip\n",
+  "sig": "0AVmFAUXT5Yzkprm7KPzjXQWmon/M/5Kp6yach2ZAts+QYumpDpQDbaEx0Th0DZtyM9vb/Q7nTD3T3+fj113Cw=="
+ }
+}

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,7 +41,7 @@ func attestServer(t *testing.T, code int, body []byte) *int32 {
 	var asks int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&asks, 1)
-		if !strings.HasPrefix(r.URL.Path, "/repos/yetone/magpie-releases/attestations/sha256:") {
+		if !strings.HasPrefix(r.URL.Path, "/repos/"+attestRepo+"/attestations/sha256:") {
 			t.Errorf("asked %s", r.URL.Path)
 		}
 		w.WriteHeader(code)
@@ -54,6 +55,22 @@ func attestServer(t *testing.T, code int, body []byte) *int32 {
 	return &asks
 }
 
+// useRecordedIdentity names, for one test, the repository the recorded
+// bundles in testdata come from (upstream's releases), so a test of the
+// bundle checks themselves does not depend on which repository this build
+// trusts. That one is pinned by TestAttestationIdentityIsThisFork.
+func useRecordedIdentity(t *testing.T) {
+	t.Helper()
+	oldRepo, old := attestRepo, attestID
+	attestRepo = "yetone/magpie-releases"
+	attestID = struct{ SAN, Issuer, Repo string }{
+		SAN:    `^https://github\.com/` + regexp.QuoteMeta(attestRepo) + `/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9A-Za-z.+-]+)$`,
+		Issuer: "https://token.actions.githubusercontent.com",
+		Repo:   "https://github.com/" + attestRepo,
+	}
+	t.Cleanup(func() { attestRepo, attestID = oldRepo, old })
+}
+
 func logged(t *testing.T) *bytes.Buffer {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
@@ -62,6 +79,7 @@ func logged(t *testing.T) *bytes.Buffer {
 }
 
 func TestAttestationOfARealBundleHolds(t *testing.T) {
+	useRecordedIdentity(t)
 	attestServer(t, 200, attestFixture(t))
 	if err := attestation(context.Background(), Asset{SHA256: attestedSums}); err != nil {
 		t.Fatal(err)
@@ -108,16 +126,52 @@ func TestAttestationEditedPayloadRefused(t *testing.T) {
 	}
 }
 
+// The attestations this build trusts are this fork's own: the releases it
+// installs are the ones SophiaData/magpie-lite's release workflow built and
+// attested, not yetone/magpie-releases'. The ref matters as much as the
+// repository: a release runs from a v* tag or main, and nothing else.
+func TestAttestationIdentityIsThisFork(t *testing.T) {
+	if attestRepo != "SophiaData/magpie-lite" {
+		t.Fatalf("attestRepo = %q", attestRepo)
+	}
+	if attestID.Repo != "https://github.com/SophiaData/magpie-lite" {
+		t.Fatalf("attestID.Repo = %q", attestID.Repo)
+	}
+	re, err := regexp.Compile(attestID.SAN)
+	if err != nil {
+		t.Fatalf("attestID.SAN does not compile: %v", err)
+	}
+	const wf = "/.github/workflows/release.yml@refs/"
+	for _, san := range []string{
+		"https://github.com/SophiaData/magpie-lite" + wf + "heads/main",
+		"https://github.com/SophiaData/magpie-lite" + wf + "tags/v0.4.26",
+	} {
+		if !re.MatchString(san) {
+			t.Errorf("%s is not accepted", san)
+		}
+	}
+	for _, san := range []string{
+		"https://github.com/SophiaData/magpie-lite" + wf + "heads/release-test",
+		"https://github.com/SophiaData/magpie-lite/.github/workflows/other.yml@refs/heads/main",
+		"https://github.com/yetone/magpie-releases" + wf + "heads/main",
+	} {
+		if re.MatchString(san) {
+			t.Errorf("%s is accepted", san)
+		}
+	}
+}
+
 // The bundle is real and valid, but from a workflow other than the one
 // that releases magpie: each of repo, file and ref is judged.
 func TestAttestationWrongIdentityRefused(t *testing.T) {
+	useRecordedIdentity(t)
 	attestServer(t, 200, attestFixture(t))
 	old := attestID
 	t.Cleanup(func() { attestID = old })
 	for name, c := range map[string]struct{ san, repo, issuer string }{
 		"another repo":     {`^https://github\.com/someone/else/\.github/workflows/release\.yml@refs/heads/main$`, old.Repo, old.Issuer},
-		"another workflow": {`^https://github\.com/yetone/magpie-releases/\.github/workflows/other\.yml@refs/heads/main$`, old.Repo, old.Issuer},
-		"another ref":      {`^https://github\.com/yetone/magpie-releases/\.github/workflows/release\.yml@refs/heads/dev$`, old.Repo, old.Issuer},
+		"another workflow": {`^https://github\.com/` + regexp.QuoteMeta(attestRepo) + `/\.github/workflows/other\.yml@refs/heads/main$`, old.Repo, old.Issuer},
+		"another ref":      {`^https://github\.com/` + regexp.QuoteMeta(attestRepo) + `/\.github/workflows/release\.yml@refs/heads/dev$`, old.Repo, old.Issuer},
 		"another source":   {old.SAN, "https://github.com/yetone/magpie", old.Issuer},
 		"another issuer":   {old.SAN, old.Repo, "https://accounts.example.com"},
 	} {
