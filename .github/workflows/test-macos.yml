@@ -29,10 +29,20 @@ jobs:
         with:
           bun-version: 1.4.2
 
+      # A package slower than Go's 10-minute default must not fail the run
+      # (LESSONS.md, "A full run gives the slow packages room").
+      #
+      # The gateway's suite is most of the run: on a three-core runner one
+      # process through its 8,000 tests outran the 45-minute cap while still
+      # working (12-26 to 12-29). It runs like the race step's: its plain
+      # test binary in chunks over every core (#2191), then the rest.
       - name: Test
-        # A package slower than Go's 10-minute default must not fail the run
-        # (LESSONS.md, "A full run gives the slow packages room").
-        run: go test -timeout 45m ./...
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          go test -timeout 45m -c -o "$RUNNER_TEMP/gateway.test" ./internal/gateway/
+          build/race-shards.sh internal/gateway "$RUNNER_TEMP/gateway.test" "$(getconf _NPROCESSORS_ONLN)" -test.timeout=20m
+          go test -timeout 45m $(go list ./... | grep -v '/internal/gateway$')
 
       # The redaction tests reuse this binary in fresh processes to check
       # first-use races, so it must include the race detector. The gateway's
