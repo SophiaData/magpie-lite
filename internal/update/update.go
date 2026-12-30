@@ -43,23 +43,8 @@ import (
 	"github.com/yetone/magpie/internal/winarm"
 )
 
-// Site is this build's home: the GitHub repository its releases are
-// published in.
-const Site = "https://github.com/SophiaData/magpie-lite"
-
-// Repo is the GitHub repository (owner/name) this build's releases and
-// notes come from.
-const Repo = "SophiaData/magpie-lite"
-
-// AutoUpdateDisabled is this build's own choice: it never asks for a newer
-// version by itself, on any setting. A check the user asks for (Settings'
-// Check, `magpie update`) still works.
-const AutoUpdateDisabled = true
-
-// feedAsset is a file this build's newest release carries: release.yml
-// builds the update feed and the notes feed beside the binaries, so
-// releases/latest/download always serves the newest one.
-const feedAsset = "https://github.com/" + Repo + "/releases/latest/download/"
+// Site is magpie's home; its /api/latest is the update feed.
+const Site = "https://usemagpie.ai"
 
 // Feed is where the newest release is described. MAGPIE_UPDATE_FEED points
 // it elsewhere, for testing an update against a local server.
@@ -217,7 +202,7 @@ func latestFrom(ctx context.Context, feed, lang string) (*Release, error) {
 	// before it didn't, and asked as Go's Go-http-client: those the site
 	// gives the last release for an older macOS first, which does
 	req.Header.Set("User-Agent", "magpie")
-	res, err := fetchFeed(client, req, feed)
+	res, err := source.Do(client, req)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +217,7 @@ func latestFrom(ctx context.Context, feed, lang string) (*Release, error) {
 	if parse(r.Version) == nil {
 		return nil, fmt.Errorf("update feed: no version")
 	}
-	if err := verifyFeed(&r, feed); err != nil {
+	if err := r.verify(); err != nil {
 		return nil, fmt.Errorf("update feed: %w", err)
 	}
 	r.Notes = InLang(r.Notes, lang)
