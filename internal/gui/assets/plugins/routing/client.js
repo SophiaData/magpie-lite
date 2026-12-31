@@ -854,7 +854,7 @@ function routingPage(part) {
   const quota = (w, used, left, vars, model = "") => w.balance != null ? t(left, { n: balText(w), ...vars }) + lapses(w)
     : (w.usedWindow ? usedShort(w, model) + " " : "") + (w.limit > 0 ? quotaCount(w) + " · " : "") + t(quotaLeft ? left : used, { n: pct(share(w)), ...vars });
   const fill = (w) => Math.max(0, Math.min(100, share(w))) + "%";
-  const FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", canceled: "canceled", foreign: "another account's reasoning", floor: "reply too short", verify: "needs verification", refused: "refused (safety filter)", shape: "request not understood", sight: "images not taken", proxy: "proxy not reachable", unreached: "no reply from its host", offline: "network down", overloaded: "servers overloaded", local_capacity: "local plugin capacity", plugin_runtime: "Bun not ready", plugin_unsafe: "plugin update needed", plugin_not_loaded: "plugin not loaded", effort: "reasoning effort not in its plan", overflow: "too long for its model", room: "reply limit didn't fit", slow: "slow to start", prompt: "agent's prompt turned away", restricted: "account restricted by the vendor", suspended: "suspended by the vendor" };
+  const FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", canceled: "canceled", foreign: "another account's reasoning", floor: "reply too short", verify: "needs verification", refused: "refused (safety filter)", shape: "request not understood", sight: "images not taken", proxy: "proxy not reachable", unreached: "no reply from its host", offline: "network down", overloaded: "servers overloaded", local_capacity: "local plugin capacity", plugin_runtime: "Bun not ready", plugin_unsafe: "plugin update needed", plugin_not_loaded: "plugin not loaded", plugin_stuck: "plugin host restarted", effort: "reasoning effort not in its plan", overflow: "too long for its model", room: "reply limit didn't fit", slow: "slow to start", prompt: "agent's prompt turned away", restricted: "account restricted by the vendor", suspended: "suspended by the vendor" };
   // a refusal the vendor called a rate limit, resting as out of quota
   // until the time it named (Rest.Rate), says rate limited: WorkBuddy's
   // per-model "频率限制" read as the account's quota used up, its credits
@@ -1799,6 +1799,7 @@ function routingPage(part) {
         const x = r.nested?.findLast((n) => n.rule?.use && !n.rule.unready && !n.rule.held)?.rule || r.rule;
         if (x?.step) return t("{who} answered this conversation last, but its tool rounds in turn {n} {why}, so the group's rule {m} moves the rest of the turn to {use}.", { who: last, n: x.turn, why: stuckText(x.step), m: x.n, use: useName(r, x.use) });
         if (x?.down) return t("{who} answered this conversation last, but its tool rounds in turn {n} changed files with nothing failing, so the group's rule {m} moves the rest of the turn to {use}, which costs less.", { who: last, n: x.turn, m: x.n, use: useName(r, x.use) });
+        if (x?.turned) return t("{who} answered this conversation last, but within turn {n} the conversation was refused, so the group's rule {m} moves it to {use}.", { who: last, n: x.turn, m: x.n, use: useName(r, x.use) });
         if (x?.grown) return t("{who} answered this conversation last, but within turn {n} the conversation grew past what it takes, so the group's rule {m} moves it to {use}.", { who: last, n: x.turn, m: x.n, use: useName(r, x.use) });
         return t("{who} answered this conversation last, but a new turn begins and the group's rule {n} puts {use} first.", { who: last, n: x?.n, use: useName(r, x?.instead && !x.unready ? x.instead : x?.use) });
       }
@@ -1838,6 +1839,7 @@ function routingPage(part) {
       if (x.held) return lead || affWhy(r, true) ? held : null;
       if (x.step) return lead ? step : null;
       if (down) return lead ? down : null;
+      if (x.turned) return lead ? t("Within turn {turn} the conversation was refused, so rule {n} ({when}) moves it to {use}.", { turn: x.turn, n: x.n, when, use: x.use }) : null;
       if (x.grown) return lead ? t("Within turn {turn} the conversation grew to about {tokens} tokens, more than the model it was on takes, so rule {n} ({when}) moves it to {use}.", { turn: x.turn, tokens: tokens(x.tokens), n: x.n, when, use: x.use }) : null;
       if (!lead) return null;
       if (x.instead) return t("Rule {n} matches, but {use} has no account or key that can take this request, so {instead}, which the rule names after it, goes first.", { n: x.n, use: first, instead: x.use }) + dir;
@@ -2515,6 +2517,10 @@ function routingPage(part) {
       return r.tries[i + 1]
         ? t("{who}: its plugin isn't loaded, so magpie didn't send the request, and it moves to the next candidate. Nothing is wrong with {who}, so it doesn't rest.", { who: name })
         : t("{who}: its plugin isn't loaded, so magpie didn't send the request, and {agent} gets the error. The Plugins page says why. Nothing is wrong with {who}, so it doesn't rest.", { who: name, agent });
+    if (tr.fail === "plugin_stuck")
+      return r.tries[i + 1]
+        ? t("{who}: a plugin kept magpie's plugin host busy and it stopped answering, so magpie started the host again, and the request moves to a non-plugin candidate. {who} doesn't rest for it.", { who: name })
+        : t("{who}: a plugin kept magpie's plugin host busy and it stopped answering, so magpie started the host again, and {agent} gets the error. The next request works again. {who} doesn't rest for it.", { who: name, agent });
     if (tr.fail === "plugin_runtime")
       return r.tries[i + 1]
         ? t("{who}: Bun, which magpie's plugins run on, isn't on this computer yet, so the request never reached the vendor and moves to a non-plugin candidate. Nothing is wrong with {who}, so it doesn't rest.", { who: name })
@@ -3755,15 +3761,16 @@ function routingPage(part) {
     let s = subs.get(key);
     if (!s) {
       const li = el("li", "rt-sub"), name = el("b"), id = el("code", "mdl"), mode = el("i"), n = el("span", "n"), chev = el("span", "chev");
-      const st = el("em"), tg = el("span", "tag");
+      const st = el("em"), tg = el("span", "tag"), pk = el("div", "pick");
       chev.append(svg(CHEV, 12, 1.7));
       cutTip(st);
+      cutTip(pk);
       // a route's heading has its provider's logo, a group's the fan
-      li.append(info.route && info.icon ? icon(info.icon) : svg(FAN, 14, 1.5), name, id, n, mode, chev, st, tg);
+      li.append(info.route && info.icon ? icon(info.icon) : svg(FAN, 14, 1.5), name, id, n, mode, chev, st, tg, pk);
       li.classList.toggle("rt-route", !!info.route);
       li.tabIndex = 0;
       li.setAttribute("role", "button");
-      s = { li, name, id, mode, n, st, tg, wire: path(), key, sub: true };
+      s = { li, name, id, mode, n, st, tg, pick: pk, wire: path(), key, sub: true };
       // its name opens the group's editor instead, or its provider's (leads)
       li.onclick = (e) => { if (!e.target.closest?.(".rt-open")) toggleSub(s); };
       li.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest?.(".rt-open")) { e.preventDefault(); toggleSub(s); } };
@@ -3771,6 +3778,7 @@ function routingPage(part) {
     }
     s.up = d ? key.slice(0, key.lastIndexOf(">")) : null;
     s.pk = info.route ? info.pk : "group/" + info.id;
+    s.lone = info.route && !info.gid ? info.ref || "" : ""; // a provider's route: the model its heading names already
     s.li.style.setProperty("--depth", d);
     setText(s.name, info.name || info.id);
     setText(s.id, info.ref || "group/" + info.id);
@@ -5179,6 +5187,7 @@ function routingPage(part) {
       // finished request reads as one still being called (#2386)
       const flying = !resting && (trying.has(id) || onWire.has(id));
       const on = flying || (!resting && answered.has(id));
+      row.asked = (active || r).id; // the request it is lit for
       lightRow(row.li, row.wire, on, flying);
       // quiet: the reply is still out but no content came for liveQuietMs;
       // the dot stops pulsing, as it has not failed
@@ -5194,14 +5203,32 @@ function routingPage(part) {
       if (on) row.wire.style.setProperty("--agent", hueOf(by)); else row.wire.style.removeProperty("--agent");
       row.wire.classList.toggle("rest", !!resting || !!w.unlisted || !!w.window);
     }
+    // sayPicked is a folded heading's line of the row answering, or that
+    // answered: its model, its provider and account, and what it did. A
+    // group routes to many models, and the account alone ("yetone: answered
+    // Pi") said nothing of which one it was (the owner). A provider's own
+    // route has its model in the heading, and says it for another only.
+    const sayPicked = (f, on, did) => {
+      const m = on?.w.model ? on.w.model + (on.w.fixed ? ":" + on.w.fixed : "") : "";
+      const mdl = m && !`/${f.lone}:`.includes(`/${on.w.model}:`) ? m : "";
+      const line = on ? (mdl ? where(on.w) : who(on.w)) + (did ? ": " + did : "") : "";
+      const sig = mdl + "\u0000" + line, had = !!f.pick.firstChild;
+      if ((f.pick.dataset.sig || "\u0000") !== sig) {
+        f.pick.dataset.sig = sig;
+        f.pick.replaceChildren(...(mdl ? [el("code", "", mdl), " · "] : []), ...(line ? [line] : []));
+      }
+      lineMoved(f.li, had, !!line, f.open);
+      const tip = line && (on.pick?.title || on.st.title || f.pick.dataset.cut) ? (mdl ? mdl + " · " : "") + line : "";
+      if (f.pick.title !== tip) { if (tip) f.pick.title = tip; else f.pick.removeAttribute("title"); }
+    };
     // a fold tells of its keys together: what they have left (sum), then
     // how many are there to route to and how many rest, and the one
     // answering or that answered, by name, with what it did. A fold of
     // accounts is a row as one account's is (chen on Discord): its figure
     // as its status, its other windows and the counts on the line under
     // its bar, and what the one picked did on a line under that, shown
-    // while folded (open, that one's own row says it). A group in the
-    // group heading them (no lines of its own) says it all in one.
+    // while folded (open, that one's own row says it). A heading folded
+    // says the counts, then the same line, the model first (sayPicked).
     const together = (f, ms, sum, most = Infinity) => {
       const has = (m, c) => m.li.classList.contains(c);
       const on = ms.find((m) => has(m, "now")) || ms.find((m) => has(m, "on")), resting = ms.filter((m) => has(m, "rest")).length;
@@ -5214,8 +5241,8 @@ function routingPage(part) {
       if (resting) counts.push(t("{n} resting", { n: resting }));
       if (held) counts.push(t("{n} held", { n: held }));
       const did = on ? on.pick?.textContent || (f.wn ? "" : on.st.textContent) : "";
-      const picked = on ? (did ? `${f.w ? whoOnly(on.w) : who(on.w)}: ${did}` : f.w ? whoOnly(on.w) : who(on.w)) : "";
       if (f.wn) {
+        const picked = on ? whoOnly(on.w) + (did ? ": " + did : "") : "";
         setText(f.st, sum ? sum.head : counts.join(" · "));
         const ws = sum ? [...sum.wins, ...counts.map((c) => ({ k: "", v: "", r: c }))] : [];
         const sig = ws.map((p) => p.k + "\u0000" + p.v + "\u0000" + p.r).join("\u0001");
@@ -5238,9 +5265,8 @@ function routingPage(part) {
         const tip = sum?.tip || (f.st.dataset.cut ? f.st.textContent : "");
         if (f.st.title !== tip) { if (tip) f.st.title = tip; else f.st.removeAttribute("title"); }
       } else {
-        setText(f.st, [picked, ...counts].filter(Boolean).join(" · "));
-        const tip = on?.pick?.title || on?.st.title || f.st.dataset.cut ? f.st.textContent : "";
-        if (f.st.title !== tip) { if (tip) f.st.title = tip; else f.st.removeAttribute("title"); }
+        setText(f.st, counts.join(" · "));
+        sayPicked(f, on, did);
       }
       lightRow(f.li, f.wire, !!on, ms.some((m) => has(m, "now")));
       tint(f.wire, on?.wire);
@@ -5283,8 +5309,9 @@ function routingPage(part) {
     };
     // a group in the group lights while one it routes to answers; folded,
     // it tells of them together, as a fold does
+    // it tells of the newest request's row, with several lit at once
     for (const s of subs.values()) {
-      const ms = [...rows.values()].filter((row) => row.up === s.key || row.up?.startsWith(s.key + ">"));
+      const ms = [...rows.values()].filter((row) => row.up === s.key || row.up?.startsWith(s.key + ">")).sort((a, b) => b.asked - a.asked);
       if (!s.open) {
         const on = onUnder(s.key), n = on.length || ms.length;
         setText(s.n, t(n === 1 ? "one on" : "{n} on", { n }));
@@ -5294,6 +5321,7 @@ function routingPage(part) {
       }
       setText(s.n, "");
       setText(s.st, "");
+      sayPicked(s, null, "");
       s.li.classList.remove("rest");
       const lit = ms.find((row) => row.li.classList.contains("now")) || ms.find((row) => row.li.classList.contains("on"));
       lightRow(s.li, s.wire, !!lit, ms.some((row) => row.li.classList.contains("now")));
@@ -5314,7 +5342,7 @@ function routingPage(part) {
     answering = trying.size;
     if (lineCame && answering && !win) {
       for (const li of list.children) {
-        if (li.classList.contains("hold") || li.classList.contains("rt-fold") && li.classList.contains("open")) continue;
+        if (li.classList.contains("hold") || li.matches(".rt-fold.open, .rt-sub.open")) continue;
         const p = li.lastElementChild;
         if (!p?.classList.contains("pick") || p.firstChild) continue;
         li.classList.add("hold");
@@ -15819,28 +15847,33 @@ function routingPage(part) {
     accBox.append(accList, el("div", "hint", t("Requests to this group's models spend only the accounts picked here. A provider left on any of its accounts uses them all.")));
     ed.append(accLabel, accBox);
     const accountsOf = (pid) => groups.accounts?.[pid] || [];
-    const accountPids = () => [...new Set(d.members.map((id) => modelOf(id)?.provider).filter((pid) => pid && accountsOf(pid).length))];
+    const accountPids = () => [...new Set(d.members.map((id) => modelOf(id)?.provider).filter((pid) => pid && (accountsOf(pid).length || d.accounts.some((a) => a.startsWith(pid + "/")))))];
     drawAccounts = () => {
       const pids = accountPids();
       accLabel.hidden = accBox.hidden = !pids.length;
       accList.replaceChildren();
       for (const pid of pids) {
-        const all = accountsOf(pid), on = d.accounts.filter((a) => a.startsWith(pid + "/"));
+        const all = accountsOf(pid), picked = d.accounts.filter((a) => a.startsWith(pid + "/"));
+        // one magpie doesn't have now stays picked, so the group isn't let
+        // off to every account; the menu lists it too, to be unticked
+        // (st on Discord: a deleted account nothing could take out)
+        const gone = picked.filter((a) => !all.some((x) => x.id.toLowerCase() === a.toLowerCase()));
+        const on = picked.filter((a) => !gone.includes(a));
         const nameOf = (a) => all.find((x) => x.id === a)?.name || a.slice(pid.length + 1);
-        const pname = all[0]?.providerName || pid;
         const row = el("div", "fbrow");
         const icon = d.members.find((id) => modelOf(id)?.provider === pid);
+        const pname = all[0]?.providerName || modelOf(icon)?.providerName || pid;
         const n = el("span", "n");
         n.append(el("span", "", pname));
         row.append(memberIcon(icon), n, el("span", "grow"));
-        const b = el("button", "rt-cond rt-fixed rt-gacct" + (on.length ? " on" : ""));
+        const b = el("button", "rt-cond rt-fixed rt-gacct" + (picked.length ? " on" : ""));
         b.type = "button";
         // in a span, so a long account name ellipsizes in the row
-        b.append(el("span", "", on.length === 1 ? nameOf(on[0]) : on.length ? t("{n} of its accounts", { n: on.length }) : t("Any of its accounts")));
-        b.title = on.length ? t("This group spends only {accounts} of {provider}", { accounts: on.map(nameOf).join(", "), provider: pname }) : t("This group may spend every account of {provider}", { provider: pname });
+        b.append(el("span", "", on.length === 1 ? nameOf(on[0]) : on.length ? t("{n} of its accounts", { n: on.length }) : gone.length ? t("No account left") : t("Any of its accounts")));
+        b.title = on.length ? t("This group spends only {accounts} of {provider}", { accounts: on.map(nameOf).join(", "), provider: pname }) : gone.length ? t("The accounts picked aren't in magpie now, so this group spends nothing of {provider}", { provider: pname }) : t("This group may spend every account of {provider}", { provider: pname });
         b.setAttribute("aria-label", `${pname}: ${b.textContent}`);
         b.onclick = (ev) => openPicker({ id: "", name: "", fields: [] }, { key: "account", label: "account", value: "", menu: true, multi: true,
-          options: all.map((a) => ({ value: a.id, label: a.name, note: planName(a.plan) || "" })), picked: (v) => d.accounts.includes(v), onPick: (v) => {
+          options: [...all.map((a) => ({ value: a.id, label: a.name, note: planName(a.plan) || "" })), ...gone.map((a) => ({ value: a, label: nameOf(a), note: t("Not in magpie now") }))], picked: (v) => d.accounts.includes(v), onPick: (v) => {
             if (!v) return;
             d.accounts = d.accounts.includes(v) ? d.accounts.filter((x) => x !== v) : [...d.accounts, v];
             draw(); // a member's account the group now leaves out says so

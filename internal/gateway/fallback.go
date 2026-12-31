@@ -36,6 +36,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/yetone/magpie/internal/access"
+	"github.com/yetone/magpie/internal/jsonread"
 	"github.com/yetone/magpie/internal/lazy"
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/plugin"
@@ -4979,7 +4980,9 @@ var keepHeldEvery = 5 * time.Second
 // keptAlive is what a request's held streams have sent its agent ahead of
 // a reply: the stream's headers and SSE comments, nothing of the reply.
 type keptAlive struct {
-	proto provider.Protocol
+	retryingThere bool   // in a patience pause for another magpie (#12065)
+	pauseRoute    string // the route is known even when the final member isn't
+	proto         provider.Protocol
 	// model is the one the agent asked for, which an error sent in the
 	// stream names (streamError, #3728)
 	model string
@@ -6725,7 +6728,7 @@ var nimScreenedWords = lazyre.New(`(?i)^input rejected by content safety screeni
 // or a body that quotes them elsewhere (an input echo, an answer), is not
 // one.
 func nimScreened(raw []byte) (string, bool) {
-	if !gjson.ValidBytes(raw) {
+	if !jsonread.ValidBytes(raw) {
 		return "", false
 	}
 	v := gjson.ParseBytes(raw)

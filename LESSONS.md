@@ -203,6 +203,22 @@ content before you rest an account.**
   first. 0b38eb21c ran `-run` gateway tests only, not the full suite.
 - Seen 2× (2026-10-05, 2026-11-13).
 
+**A bound measures the value the route goes on to use, not a cleaned
+copy of it.**
+- f476877781 (12-31, v0.1.8112, Urgent) held a model's name to 512 bytes
+  on every route, but measured it trimmed. Most routes look up and say
+  back the name as sent, so 60 KB of spaces before "zz" passed. Eight
+  routes (embeddings, rerank, speech, decisions, Skydive, Codex's search,
+  a model's own page) said the whole 61 KB back, and a limited key kept
+  515 bytes of it in a usage row (#12043, fixed in 6d955e1adb an hour
+  later). Its tests sent one long name, of letters, so trimming changed
+  nothing for them.
+- Test a bound with the input padded by what the check strips: spaces,
+  case, a Unicode spelling the lookup folds. b57e24aed8 (the same day)
+  did that for the quota refresh, where "ſ" for "s" had dodged a
+  ToLower key that EqualFold treats as the same account.
+- Seen 1× (2026-12-31).
+
 **What a key is let do runs as nobody, not with the user's own sign-ins.**
 - 95308eb6b1 (12-13) let a gateway key install Library skills through
   the management API. The install ran as the user's own does: the
@@ -720,6 +736,25 @@ fail on before it lands.**
   write both numbers in the body.
 - Seen 1× (2026-12-14).
 
+**An allocation budget is measured on the biggest machine users have,
+and what it grew by is in each body that grows it.**
+- 4b1f9c7fb3 (12-21) held internal/gateway's init to 200,000 bytes at
+  157,696. Six days later it was 202–203K in WSL with 32 CPUs (#11653)
+  and 201,048 on linux/arm64 (#11752), while CI's small runners stayed
+  green. sync.Pool's per-P slots grow with the CPU count: on mote the
+  same tree was 189,784 at the default and up to 199,352 at
+  GOMAXPROCS=32. Nobody saw the 35 KB arrive, because no body said what
+  its patterns added.
+- The fix was a cost paid 1,319 times: every lazyre.New made a 64-byte
+  RE and grew one slice. 445d39fa0e made an RE 48 bytes until it is
+  used and dropped the slice. That took 18 KB off the gateway's init,
+  where szoxidy's two tables (3943e284a3) had taken 2.75 KB.
+- Run an init or alloc budget at GOMAXPROCS=32 as well as the default.
+  A change that adds package-level patterns or tables writes the bytes
+  it added. When a budget goes red, profile the init before trimming
+  tables one by one: the biggest line is usually a per-item cost.
+- Seen 1× (2026-12-31).
+
 **A suite's log is kept whole until its reds are named.**
 - 5b12407e8 (10-17) piped a full run through tail, lost which
   internal/gateway test failed at 2559s, and shipped with an unnamed red.
@@ -976,6 +1011,17 @@ too.**
   published. magpie-releases c856019a gives the step 45 minutes.
 - Seen 1× (2026-11-11).
 
+**A test's isolation cuts the read the build makes, not a command an
+older build ran.**
+- #2562's patch (ggbdpq, 10-16) put a stand-in scutil in testenv. Since
+  sysproxy_darwin.go, a macOS build with cgo (every test run on a Mac)
+  reads the proxy through SystemConfiguration, so no scutil ran and the
+  computer's proxy still reached five tests until f42ae8f8d2 (12-31)
+  cut it at readSystem, the one place every route reads it.
+- Check that the isolation holds by injecting the value at the read
+  itself, then watch the guarded test go red without the cut.
+- Seen 1× (2026-12-31).
+
 **Reproduce on CI's Go version.**
 - #1184 couldn't be reproduced on go1.27.1 locally. CI ran 1.26.x, and the
   cause was a Go 1.26.8 segfault. Docker `golang:1.26.8` with
@@ -1112,6 +1158,21 @@ it lands.**
   Work that can start at any time is counted under a mutex with a
   channel closed at zero.
 - Seen 1× (2026-12-11).
+
+**A test made heavy to reach a limit is timed under -race, against the
+race step's 8 minutes, before it lands.**
+- 2ce773d823 (12-31) gave each of TestDeepVendorReply's 120 cases a
+  million levels of JSON. Its record ran them on macOS without -race.
+  CI's race step runs internal/gateway in chunks with
+  `-test.timeout=8m`, and the test had run 7m44s when its chunk timed
+  out (run 52946968037, #12055). On mica under -race, a quarter of the
+  depth still took 720 s for it and TestDeepRequestBody together.
+- 9ba8a53f91 skipped both under -race: 262,144 levels with an 8 MB
+  stack still timed out on a busy Ubuntu machine, and a stack that runs
+  out isn't a race. Size such a test to what proves the limit, or skip
+  it under -race when its guarantee isn't about races, and time it with
+  `go test -race -run` before pushing.
+- Seen 1× (2026-12-31).
 
 **A goroutine that outlives its request takes the swappable values it
 reads when it starts.**

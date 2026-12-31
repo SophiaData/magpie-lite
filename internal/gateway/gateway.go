@@ -3103,8 +3103,9 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(provider.DecidersHeader) != "" {
 		// the decision models its own pickers offer: of a provider with
 		// picks (OpenRouter's twenty-odd), the picked ones, so another
-		// magpie lists what its Gateway page shows (GokoShiki on Discord)
-		deciders := keyAllowed(r, provider.OfferedDeciders(nil))
+		// magpie lists what its Gateway page shows (GokoShiki on Discord),
+		// less those of a provider kept for routing groups alone
+		deciders := keyAllowed(r, provider.ListedDeciders())
 		for i := range deciders {
 			deciders[i].Name = cmp.Or(deciders[i].Name, deciders[i].Model)
 		}
@@ -6880,6 +6881,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// the entry point its Claude Code run takes, for the
 				// try's row (Try.Entry)
 				ctx, entryOf = withEntry(ctx)
+				who := c
+				ctx = withFellBack(ctx, func() { noteConvFellBack(refusedKey(), &who) })
 			}
 			if autoPicks(&c) {
 				// the reply names the pick it went as last (#256: it
@@ -8669,6 +8672,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 				skipped = append(skipped, c.label()+": "+call.Error)
 				rounds, busyNow = rounds+1, carriedOver(busyNow, next)
+				// A keepalive in the pause has no final member to name. Tell
+				// another magpie this request is already being retried here.
+				kept.retryingThere = magpieAsks(r) && hw.header.Get(providerHeader) != ""
+				kept.pauseRoute = hw.header.Get(routeHeader)
 				if pauseAlive(r.Context(), w, kept, streams, start, wait, readdressedOf(next)) {
 					cands = append(cands[:i+1:i+1], next...)
 					continue
@@ -12450,6 +12457,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	}
 	if sse {
 		sniff.drain()
+		if sniff.failedEvent != "" {
+			noteRemoteStreamError(client, p, res.Header, sniff.failedEvent)
+		}
 	} else {
 		sniff.settleWhole()
 	}
@@ -16781,8 +16791,9 @@ func toldFail(o *Try) string {
 // s.forward / s.forwardTranslated. A plugin host out of slots
 // (plugin.ErrTooManyCalls, #10946), without its Bun yet
 // (plugin.BunNotReadyError, #11615), holding back a plugin with a hole
-// (plugin.UnsafeError) or without the provider's plugin
-// (plugin.NotLoadedError, #11746) returns 503 Service Unavailable saying so
+// (plugin.UnsafeError), without the provider's plugin
+// (plugin.NotLoadedError, #11746) or ended because a plugin held it
+// (plugin.ErrHostStuck) returns 503 Service Unavailable saying so
 // instead of 502 Bad Gateway blaming the provider.
 func writeForwardError(w http.ResponseWriter, proto provider.Protocol, p provider.Provider, err error) (int, string) {
 	if pluginHostErr(err) {
