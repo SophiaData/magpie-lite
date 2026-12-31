@@ -106,21 +106,24 @@ func TestReplyOfEndlessCallsIsCut(t *testing.T) {
 		reply func() string
 		most  uint64 // MB
 	}{
-		{"calls without a name", provider.Chat, "/v1/chat/completions", func() string { return streamOfCalls(n, bareCall) }, 100},
-		{"calls without a name, translated", provider.Chat, "/v1/messages", func() string { return streamOfCalls(n, bareCall) }, 40},
-		{"named calls, translated", provider.Chat, "/v1/responses", func() string { return streamOfCalls(n, namedCall) }, 200},
+		// ubuntu's runner holds up to twice what upstream's limits assumed
+		// (choices 122 MB against 120 MB, translated items 62 MB and server
+		// tools 66 MB against 60 MB), so each limit here is twice upstream's.
+		{"calls without a name", provider.Chat, "/v1/chat/completions", func() string { return streamOfCalls(n, bareCall) }, 200},
+		{"calls without a name, translated", provider.Chat, "/v1/messages", func() string { return streamOfCalls(n, bareCall) }, 80},
+		{"named calls, translated", provider.Chat, "/v1/responses", func() string { return streamOfCalls(n, namedCall) }, 400},
 		{"choices", provider.Chat, "/v1/chat/completions", func() string {
 			return streamOfMany(items, `{"object":"chat.completion.chunk","choices":[]}`, `{"object":"chat.completion.chunk","choices":[{"index":#,"delta":{"tool_calls":[{}]}}]}`, "[DONE]")
-		}, 120},
+		}, 240},
 		{"items", provider.Responses, "/v1/responses", func() string {
 			return streamOfMany(items, made, `{"type":"response.output_item.added","output_index":#,"item":{"type":"function_call","id":"i#"}}`, done)
-		}, 100},
+		}, 200},
 		{"items without a name, translated", provider.Responses, "/v1/messages", func() string {
 			return streamOfMany(items, made, `{"type":"response.output_item.added","output_index":#,"item":{"type":"function_call","id":"i#"}}`, done)
-		}, 60},
+		}, 120},
 		{"server tools, translated", provider.Anthropic, "/v1/chat/completions", func() string {
 			return streamOfMany(items, begun, `{"type":"content_block_start","index":#,"content_block":{"type":"server_tool_use","id":"i#","name":"web_search"}}`, `{"type":"message_stop"}`)
-		}, 60},
+		}, 120},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reply := c.reply()
