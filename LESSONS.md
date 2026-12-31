@@ -746,8 +746,14 @@ fail on before it lands.**
   the commit body says one red is unnamed. The rule was known and the
   pipe was typed anyway: a run that verifies a change writes its log
   with `>|` to a file first, every time, not only for the full suite.
-- Seen 5× (2026-10-17, 2026-10-28, 2026-11-18, 2026-12-02,
-  2026-12-07); moved to the code standards.
+- 12-31: the review once more. Its GUI run for #11995 on mica went
+  through `| tail -40`; the one red (old-webkit, #7235) was named only
+  because its stack fell in those 40 lines. 12-07's "the rule is already
+  in the code standards" (ede028ae3c) wasn't so: no row there said to
+  keep the log. It is now in "A record is written once its run has
+  ended".
+- Seen 6× (2026-10-17, 2026-10-28, 2026-11-18, 2026-12-02,
+  2026-12-07, 2026-12-31); moved to the code standards.
 
 **A red only CI's OS shows is probed on CI's runners, with the
 suspect switched on and off, not rerun.** Start from what changed in
@@ -1388,6 +1394,23 @@ holds the context, a stopped timer included.**
   against 1780.
 - Seen 1× (2026-11-11).
 
+**A bar on one measure's share of another has room only when their errors
+come from different places.**
+- TestUploadPaceIsTheWaysUp (4114c8b70a) held the sending time the
+  body's pace missed under 0.6 of the time the buffers still held when
+  the body was written. Both are how full the buffers were, so the share
+  has no room on either side: on a busy machine a stall early in the
+  write takes the pace from buffers not yet full. It went red (#11518),
+  a39dd68a0d raised the bar to 0.85, and it went red at 0.86 on ubuntu
+  race CI (#11523, run 52816132691).
+- A slow link with a queue four times the buffers' size made it worse
+  (0.96 at most in 48 Linux -race runs, against 0.40), since what a stall
+  leaves out grows with what can be filled.
+- 83991eae6b checks each half for what it guarantees, each red 12 of 12
+  with its half broken by hand: the pace is within 0.6 to 1.7 of the real
+  one, and the sending told follows the pace.
+- Seen 1× (2026-12-31).
+
 **A new route or setting field is run against the guard tests that list
 every route and field, not only its own tests.**
 - f5e1b1091 (11-11) added POST /api/settings/context-cap-mode and
@@ -1614,6 +1637,11 @@ cause:
     fix as dd5bc5a6e0 with no issue, minutes before. A fetch before the
     commit caught it, and #11959 was closed on it. The issue goes in
     first, with the CI output alone; the cause can be added to it later.
+  - 12-31: both filed. #11993 and #11994 (the review's) were opened 12
+    seconds apart for TestQuotaGroupsHoldOnlyTheirModels, each after a
+    search that found nothing. bd9b04d9b8 fixed it five minutes later
+    while the review's copy ran the whole provider package. A fourth
+    day, so the rule is in the code standards' red-issue row now.
 - 10-12/10-13: #1794 got four "seen again" comments before anyone took
   it (fixed in 6ae6b3402), and #1543 was seen three times with no owner
   (097479dab). A comment that a red came back is not work on it: take it
@@ -2046,7 +2074,17 @@ failure behind it.**
   NPM_TOKEN, publish.sh skips them without a red, and magpie installs
   them from `dist`. That's by design (publish.yml's header), but it means
   the run's colour says nothing about them at all.
-- Seen 2× (2026-10-17, 2026-12-03).
+- 12-31: a GUI guard, the same way. old-webkit's "the styles hold up in
+  Safari 15.0" has been red on main since 10-23 (#3403, one `:has(`). By
+  12-31 it listed 48 entries in app.css: 40 `:has(`, one `100dvh` and
+  seven `:focus-visible` lists. It had four issues for the one subtest
+  (#3403, #7235, #9045, #9554; three closed as twins on 12-31) and three
+  "still red" comments, and every CSS change shipped past it. The
+  subtest also reads only the top-level CSS files, so the plugin pages'
+  styles (library.css has 37 such rules) were never checked at all.
+- Seen 3× (2026-10-17, 2026-12-03, 2026-12-31); moved to the code
+  standards as "A check that stays red for a known reason is fixed, or
+  narrowed to what it knows".
 
 **A release is out when the package managers have it too, not when its
 assets and the Latest mark are.**
@@ -2259,6 +2297,11 @@ standards since 10-18, widened to a worktree and its logs. See
   6b8f7e6c6b. The rule was in the code standards and still missed, so
   the guard got a twin in the package that change did run:
   internal/gui's TestGUITestPagesLoadWithAMinute.
+  On 12-31, a fifth day, and from an asset this time: c5d18c5fb4 ran
+  ux-safety alone, and a comment after a line of app.js quoted the Usage
+  plugin's "Unidentified". i18n-keys was red on the cli job until
+  a6ff07d15d (1h42m). The twin covers nav-timeout only, and the row now
+  names a change under internal/gui/assets too.
 - **A test never swaps time.Local** (11-12, 12-07, 12-08). On 12-07
   5216611303 made TestHistoryDaysInTheZoneSet wait for a leftover
   narrowWhenRead, and said the history code still reads time.Local, so

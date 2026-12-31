@@ -71,10 +71,7 @@ func TestRoundOfEndlessBlocksIsCut(t *testing.T) {
 		most uint64 // MB
 		ask  func(t *testing.T) func() string
 	}{
-		// GitHub's ubuntu runners hold about twice what a Mac does for the
-		// same stream (82 MB and 67 MB measured against upstream's 60 MB
-		// limit), so every whole-reply case gets twice the limit there.
-		{"chat page", text, 120, func(t *testing.T) func() string {
+		{"chat page", text, 60, func(t *testing.T) func() string {
 			fresh(t)
 			h := New().Handler()
 			return func() string {
@@ -87,7 +84,7 @@ func TestRoundOfEndlessBlocksIsCut(t *testing.T) {
 				return string(w.tail)
 			}
 		}},
-		{"sample", text, 120, func(t *testing.T) func() string {
+		{"sample", text, 60, func(t *testing.T) func() string {
 			h := artifacts(t)
 			a := selfPage(t, `{"sample":{}}`, nil)
 			return func() string {
@@ -96,7 +93,7 @@ func TestRoundOfEndlessBlocksIsCut(t *testing.T) {
 				return fmt.Sprint(code, out, fail)
 			}
 		}},
-		{"call", text, 120, func(t *testing.T) func() string {
+		{"call", text, 60, func(t *testing.T) func() string {
 			h := freshCalls(t)
 			_, call := callPage(t, h)
 			id := startCall(t, call, nil)
@@ -105,7 +102,7 @@ func TestRoundOfEndlessBlocksIsCut(t *testing.T) {
 				return fmt.Sprint(code, out)
 			}
 		}},
-		{"session", text, 120, func(t *testing.T) func() string {
+		{"session", text, 60, func(t *testing.T) func() string {
 			h := artifacts(t)
 			a := selfPage(t, `{"session":{}}`, nil)
 			return func() string {

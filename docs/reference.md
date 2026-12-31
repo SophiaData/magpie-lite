@@ -1871,8 +1871,8 @@ OpenCode ignores:
   is its card's line under Discover → Unofficial, on GitHub, in the window's
   language (zh-TW reads `zh`), else in English, else GitHub's description.
   A sentence a language: one line of at most 300 bytes, a language code of
-  at most 12; anything else is ignored. A card that shows a name or a
-  summary of the package's own says "Its own words": nobody reviewed them.
+  at most 12; anything else is ignored. The tip of the card's "Unreviewed"
+  says when the name or the summary is the package's own.
 - **An API key's field**: a `type: "api"` method's `label` titles the key's
   field, as OpenCode's dialog does (one that only says "API key" reads
   "<provider> API key"), and its `placeholder` is the hint inside the field
@@ -1944,6 +1944,13 @@ magpie strips tags and cuts each page's text. A throw with a numeric
 treated as a built-in's 401/402/403/429 is; any other throw is a failure
 and the next search API is asked. It has the time a search API has
 (a quarter of a search's limit); `ctx.abort` fires then.
+
+A search API whose plugin has what it needs, such as keys typed on the
+plugin's own page, says `key: false`. It is added with nothing typed:
+Settings says *no key* in the field's place, and shows none for an address
+unless `url` is true.
+A key it was given before is still passed to `execute`, and listed in its row
+to be removed.
 
 A search API can use a sign-in instead of a key: `auth` names a provider
 this plugin's `auth` hook signs in to (one with models, or an auth hook
@@ -2753,7 +2760,8 @@ result for every request: who went first, and why.
 
 1. **Who can answer.** The account the agent is signed in to, unless it
    is paused, and the other accounts that are ticked. An account set not
-   to serve the model, or held at its usage cap, is never tried. An account whose plan doesn't list the model (a Free one behind a
+   to serve the model, or held at its usage cap, is never tried (a model
+   the plan serves free is not held by the cap). An account whose plan doesn't list the model (a Free one behind a
    Plus) is tried only when no other lists it. A Claude account that has to
    be signed in again stays in the list, but is passed over when its turn
    comes, without resting.
@@ -5100,7 +5108,8 @@ reverse-proxy location serves both; `--lan` puts it on
 is made once and kept in the service file (as `MAGPIE_WEB_KEY`, readable by
 you alone), so the link stays the same across restarts and reinstalls;
 `daemon web off` drops it, and the next `on` makes a new one.
-`magpie daemon status` prints the link. `--no-web` installs without it.
+`magpie daemon status` and `magpie web link` print the link; the service's
+log has it without the key. `--no-web` installs without it.
 
 `magpie web` beside a running service doesn't take the gateway's port:
 when the service serves the page it prints that page's link and exits, and
@@ -5196,13 +5205,15 @@ On Linux `host.docker.internal` is there only for a container given
 `extra_hosts: ["host.docker.internal:host-gateway"]`.
 
 For the browser UI run the image with `magpie web --addr 0.0.0.0:3430 --no-open`
-in place of the default `serve`, and open
-`http://localhost:3430/?k=<key from docker logs magpie>` (set `MAGPIE_WEB_KEY`
-to keep one key across restarts, and a browser stays signed in for 400 days;
-without it a browser stays signed in, closed and opened again too, until
-magpie starts again with a new key. Set `MAGPIE_NAME` to title its tab
-`<name> · magpie`, telling several deployments apart; a name set in Settings
-→ Network and sharing → Advanced → Name comes first). A browser keeps cookies per host, not per port, so another service on
+in place of the default `serve`, and open the link
+`docker exec magpie magpie web link` prints. Set `MAGPIE_WEB_KEY` to keep one
+key across restarts, and a browser stays signed in for 400 days;
+`docker logs magpie` then has the page's addresses without the key. Without it
+the link with this run's key is in that log alone, and a browser stays signed
+in, closed and opened again too, until magpie starts again with a new key. Set
+`MAGPIE_NAME` to title its tab `<name> · magpie`, telling several deployments
+apart; a name set in Settings → Network and sharing → Advanced → Name comes
+first. A browser keeps cookies per host, not per port, so another service on
 the same address can take the sign-in away: by clearing its site data, or by
 filling the host's cookie limit (the sign-in is the last Chrome drops). A page
 opened without it, such as a bookmark, says why it was turned away and takes
@@ -5567,6 +5578,7 @@ magpie tray                     # menu bar icon only (use this in your login ite
 magpie tui                      # the same thing, in the terminal; serves the gateway while open when no other magpie does; --gateway
 magpie web                      # the app's window in a browser (WSL, a server over SSH); --lan, --addr, --no-open, --gateway, --tls-cert/--tls-key
                                 # (a new key each run; MAGPIE_WEB_KEY keeps one, for a page run as a service)
+magpie web link                 # the page's link with its key: with MAGPIE_WEB_KEY set, a log (docker logs, a service's) leaves the key out; --addr
                                 # (in a LazyCat app, MAGPIE_WEB_SIGN_IN=lazycat lets the box's administrators in without it)
                                 # (behind a reverse proxy, MAGPIE_WEB_URL=https://<the page there> prints the link through it)
 magpie serve                    # the gateway alone, no window; --web[=host:port] serves the page too, from the same process

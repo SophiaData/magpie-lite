@@ -1021,6 +1021,9 @@ type searchVendorJSON struct {
 	NeedURL bool   `json:"needURL,omitempty"` // one the user runs
 	// KeyOptional: it can be added with no key (You.com's free search, #1626)
 	KeyOptional bool `json:"keyOptional,omitempty"`
+	// NoKey: a plugin's API that takes no key at all
+	// (provider.SearchVendor.NoKey): there is no field for one
+	NoKey bool `json:"noKey,omitempty"`
 	// its own address, the one used while no base URL is set (#1580)
 	Base string `json:"base,omitempty"`
 	// Auth: a plugin's API that signs in as the plugin's provider, taking
@@ -1070,7 +1073,7 @@ func searchState(s *settingsJSON) {
 	// itself (Kayphoon on Discord)
 	apiSearches := map[string]bool{}
 	for _, v := range provider.AllSearchVendors() {
-		j := searchVendorJSON{ID: v.ID, Name: v.Name, KeysURL: v.KeysURL, NeedURL: v.WantsURL(), KeyOptional: v.KeyOptional, Base: v.Base, Reads: v.Plugin != "" && v.Reads}
+		j := searchVendorJSON{ID: v.ID, Name: v.Name, KeysURL: v.KeysURL, NeedURL: v.WantsURL(), KeyOptional: v.KeyOptional, NoKey: v.NoKey, Base: v.Base, Reads: v.Plugin != "" && v.Reads}
 		if v.Auth != "" {
 			name, p := provider.SearchSignIn(v)
 			j.Auth = &searchAuthJSON{Name: name}
@@ -5549,8 +5552,8 @@ func editRedactRule(rules []redact.Rule, at int, was, to redact.Rule) ([]redact.
 
 // bindUsage is the user's UsageBound with from's cards shown inside to's
 // on the Overview, or on their own again when to is "". One level only: a
-// provider is not bound to itself, to one bound on, nor while others are
-// shown inside its own card.
+// provider is not bound to itself nor to one bound on, and the ones shown
+// inside from's own card go inside to's with it.
 func bindUsage(m map[string]string, from, to string) (map[string]string, error) {
 	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 	if from == "" {
@@ -5572,7 +5575,7 @@ func bindUsage(m map[string]string, from, to string) (map[string]string, error) 
 	}
 	for k, v := range out {
 		if v == from {
-			return nil, fmt.Errorf("%s shows %s inside its card", from, k)
+			out[k] = to
 		}
 	}
 	out[from] = to

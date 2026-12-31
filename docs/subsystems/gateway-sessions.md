@@ -40,6 +40,13 @@ pages that show it (`warmSteps`, `pageShown`, `TestWarmUpOnlyForPagesShown`).
 It reads the Usage page's calls first and counts the stats after them, so the
 stats it keeps aren't held beside the whole history's calls
 (`TestWarmUpCountsStatsLast`).
+It runs only when the indexes on disk may be far behind: when they were
+written in another format (`warmFormats`: `usage.IndexFormats` and
+`sessions.IndexFormat`, noted in the `warmed` file beside them), or more than
+a day ago. An update that writes them the same way isn't one
+(`TestWarmUpNotForAnUpdate`, `TestIndexFormatsNameEachIndex`,
+`TestIndexFormatNamesEachParse`). A new index with a format of its own is
+added to those names.
 
 WorkBuddy and CodeBuddy Code name their conversation in `X-Conversation-ID`.
 The gateway reads it as a native session header, after the existing native
@@ -487,11 +494,27 @@ write (`requestDiskLeast`), or once a run for fewer files with 20,000 rows
 one file. Verification: `TestRequestDiskCountsAFileOnce`,
 `TestRequestDiskRowsOfAFileOnce`, `TestRequestDiskRowsWrittenOnce`.
 
+A period of days starts a day later every day, so the settled part of the
+Requests page is kept a day at a time too (page_days.go, page-days/, a file
+for each filter, at most eight). A day is kept under a name made of the
+digests of its own calls and of the three days on each side of it, as a
+call's two halves are paired within 48 hours. The key of the file names what
+all its days share: the filter, the zone, the prices, `settledCountVersion`
+and the format. A new day, a longer period or an old session written to
+again counts only the days with no counts under their name; the page is the
+sum of its days. chunk-days.bin (chunk_days.go) keeps the digest of each day
+of each session file, so naming the days opens no file read before. The
+efforts by model (effort_split.go) are kept the same way. A new format is
+named in `usage.IndexFormats`, which the warm-up's stamp reads.
+Verification: `TestNewDayCountsThatDay`, `TestDayTakesWhatCameAfterIt`,
+`TestResumedSessionCountsNoOldDay`, `TestChangedDayIsCountedAgain`,
+`TestDaysAreWhole`, `TestIndexFormatsNameTheDays`.
+
 The rows of the Requests page and the sums of finished days (page-v1.json,
-heat-v1.json, requests-v1.bin) hold the prices they were counted at. What
-they asked is kept beside them (`catalog_asks.go`, catalog-asks-v1.json),
-and they are counted again when one of those questions is answered
-otherwise. It is asked once more when the catalog's files change and by
+page-days/, heat-v1.json, requests-v1.bin) hold the prices they were counted
+at. What they asked is kept beside them (`catalog_asks.go`,
+catalog-asks-v1.json), and they are counted again when one of those questions
+is answered otherwise. It is asked once more when the catalog's files change and by
 each new build (`catalog.Build`, in `catalog.DiskKey`), so a magpie that
 prices what the one before had no price for corrects the days already
 counted without anyone raising a number. "No price" is an answer as a price
@@ -823,7 +846,10 @@ records it under (`usage.AgentOf`): `withGatewayTitles` and
 ids the index doesn't name go to `sessions.Titles` as `codex:` keys first,
 so a rollout's own first prompt names it. Nothing is read that the page
 couldn't already show on the Sessions page, and nothing leaves the local
-GUI. Verification: `TestSessionTitlesFallBackToFirstPrompt`,
+GUI. For an Alma `<thread>:subagent:<uuid>` without a title or recorded
+prompt of its own, Routing alone uses the local thread's title, under
+the child's own key (`routingTitles`, #11166). Each keeps its own group.
+Verification: `TestAlmaSubagentSessionTitles`, `TestSessionTitlesFallBackToFirstPrompt`,
 `routing-session-folder.test.cjs`.
 
 A gateway projection can be deleted (lc on Discord). `sessions.DeleteGateway`

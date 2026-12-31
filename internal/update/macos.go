@@ -122,10 +122,6 @@ const mostOlder = 5
 // latestAt is channel's release ("" every version) this computer can run,
 // from feed or GitHub (newestAt).
 func latestAt(ctx context.Context, feed, lang, channel string) (*Release, error) {
-	// the fork's own feed is read as it is: no macOS hold, no fallback
-	if isForkFeed(feed) {
-		return latestFrom(ctx, feed, lang)
-	}
 	rel, err := newestAt(ctx,
 		func(ctx context.Context) (*Release, error) { return latestFrom(ctx, feed, lang) },
 		func(ctx context.Context) (*Release, error) { return githubLatest(ctx, lang, channel) })

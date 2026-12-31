@@ -10827,6 +10827,8 @@ Every tool an agent is given goes out, with its whole parameter schema, on every
 
 An agent that searches its MCP tools itself is given every tool, and its own search keeps them out of each request: Claude Code, Claude Desktop, Codex, Pi, Droid, omp and OpenCode 2. So is an agent given 10 tools or fewer, and an app at the Other apps address, since magpie can’t tell which app that is. An app there that doesn’t search its tools itself can ask for them on demand: add `?tools=on-demand` to the address, as in `http://127.0.0.1:3425/mcp/magpie/hub?tools=on-demand`.
 
+To have one tool always given to the model without a search first, press the pin on its line in the server’s list of tools, or run `magpie library mcp pin <server> <tool,tool…>` (`none` takes the pins away). It works for agents that use `find_tools`, for Claude Code, Antigravity and Pi. Codex, Droid, omp and OpenCode 2 go by their own search alone, so a pin changes nothing there.
+
 To give every agent every tool instead, turn off Tools on demand under MCP router in Library → MCP, then restart your agents.
 
 ## Other apps
@@ -11089,18 +11091,13 @@ docker run -d --name magpie --restart unless-stopped \
   -v magpie-config:/config \
   ghcr.io/yetone/magpie:latest web --addr 0.0.0.0:3430 --no-open
 
-docker logs magpie
+docker exec magpie magpie web link
 ```
 
-The log names the page with its key:
+The last command prints the page’s link with its key. `docker logs magpie` names the page and the container’s addresses without the key, so a log can be kept or shared:
 
 ```
-● magpie web on http://127.0.0.1:3430/?k=0f3c9a1e…
-  on the network http://172.17.0.2:3430/?k=0f3c9a1e…
-  these are the container's own addresses: other machines use the host's, and MAGPIE_PUBLIC_URL=http://<host>:<port> puts it here
-  other containers on this host http://172.17.0.1:3425
-! anyone with the link can change magpie and see its keys, and the network carries it unencrypted
-  the link carries MAGPIE_WEB_KEY · gateway http://127.0.0.1:3425 · Ctrl-C to stop
+  page    http://127.0.0.1:3430/?k=0f3c9a1e…
 ```
 
 > **Agents outside the container need a gateway key.** In the container any key works. A request from the host or another machine is answered only with an enabled gateway key, and gets 401 without one: make one as in Gateway keys. `127.0.0.1:` in `-p` keeps a port on the host; leave it out, or name the host’s LAN or VPN address, for other machines to reach it.
@@ -11109,11 +11106,11 @@ Without `web --addr 0.0.0.0:3430 --no-open` the container runs the gateway alone
 
 ## The browser UI
 
-Open the link from the log. The key in it is traded for a cookie and taken out of the address; a page opened without it is turned away (401). With `MAGPIE_WEB_KEY` set (16 or more letters, digits or `- . _ ~`; `openssl rand -hex 16` makes one) the key stays the same across restarts, and a browser stays signed in for 400 days. Without it, every start makes a new key: a browser stays signed in, closed and opened again too, until magpie starts again, and then needs the new link.
+Open the link `docker exec magpie magpie web link` prints. The key in it is traded for a cookie and taken out of the address; a page opened without it is turned away (401). With `MAGPIE_WEB_KEY` set (16 or more letters, digits or `- . _ ~`; `openssl rand -hex 16` makes one) the key stays the same across restarts, and a browser stays signed in for 400 days. Without it, every start makes a new key: a browser stays signed in, closed and opened again too, until magpie starts again, and then needs the new link, which is in `docker logs magpie` alone.
 
 The page is in **gateway mode**: Providers, Gateway, Routing, Usage, Sessions, Plugins and Settings, with no Agents, since there are no agents in the container. Library has its MCP servers, with the MCP router: other computers’ apps connect at the router’s address with a gateway key. Beside them are its Skills and Instructions: a magpie on another computer that adds this one as an Another computer’s magpie provider, with Use its skills and prompts on, takes them and gives them to its own agents, since a skill is a folder on the agent’s computer. An agent on a computer with no magpie gets them as in Skills on other computers. Memory lists what agents saved through Magpie Memory: an agent on another computer reaches it through the MCP router with a gateway key let use it (the key’s ··· → Magpie Memory on the Gateway page), and here you search, edit, keep or delete what they saved. Sessions lists only the sessions of agents on other computers that came through this gateway, never this machine’s agents’ files. Settings → General → Gateway mode turns it off.
 
-On a NAS or a server you reach over SSH, open the page through a tunnel rather than publishing 3430: `ssh -L 3430:127.0.0.1:3430 you@nas`, then the log’s link on your own computer.
+On a NAS or a server you reach over SSH, open the page through a tunnel rather than publishing 3430: `ssh -L 3430:127.0.0.1:3430 you@nas`, then that link on your own computer.
 
 > **Anyone with the link can change magpie and see its keys.** Keep 3430 on loopback or a VPN. Across the network, serve it over HTTPS: give magpie a certificate with `MAGPIE_TLS_CERT` and `MAGPIE_TLS_KEY`, or put it behind a reverse proxy with TLS, such as Caddy.
 
@@ -11724,7 +11721,7 @@ OpenCode ignores the `magpie` object, so these are safe to add to an OpenCode pl
 | --- | --- |
 | `magpie.icon` | The plugin’s picture, on its card in Discover (read from npm, or from the repository for one on GitHub) and its row in Installed, and the picture of each of its providers that doesn’t give its own: an `https://` URL or a `data:image/…` URI, at most 1 MB. SVG, PNG and the like. |
 | `magpie.name` | The plugin’s name on its row in Installed, and on its sidebar tab when its page gives no title, for a plugin the community’s list doesn’t name (the list’s name wins). The package’s npm name has to be ASCII, so a name like 华为云 HUAWEI goes here. One line, at most 80 bytes; anything else is ignored. It is never shown as reviewed, and never used to find a plugin by name. A repository tagged `magpie-plugin` shows it on its card under Discover → Unofficial, on GitHub too, in place of the repository’s name. |
-| `magpie.summary` | Its card’s line under Discover → Unofficial, on GitHub, by language: `{ "en": "…", "zh": "…" }`, in the window’s language (zh-TW reads `zh`), else English, else GitHub’s description. One line of at most 300 bytes a language; anything else is ignored. A card showing a name or summary of the package’s own says “Its own words”: nobody reviewed them. |
+| `magpie.summary` | Its card’s line under Discover → Unofficial, on GitHub, by language: `{ "en": "…", "zh": "…" }`, in the window’s language (zh-TW reads `zh`), else English, else GitHub’s description. One line of at most 300 bytes a language; anything else is ignored. When a card shows the package’s own name or summary, the tip of its “Unreviewed” says so. |
 | `magpie.maxConcurrency` | How many requests each account takes at once, a whole number from 1 to 1000. A limit the user sets on the provider wins over it. |
 | `magpie.providers.<id>.localFolder` | `true` for a provider that works in a folder on the computer magpie runs on, as one that runs the vendor’s CLI there does. It then only answers agents that connect to magpie directly on that computer. A request that came from another computer or through a proxy goes to the group’s other members; with no other member it gets an error that says why. Leave it out when the provider works with what the request says alone. |
 | `magpie.privacyModels` | A local masking model, picked in Settings › Privacy & Security beside AstrLink Guard and Privacy Filter: `{ "command": "bin/detect", "args": ["--quiet"] }`. `command` is a program on the PATH, an absolute path, or a file in the package (a path with a slash). It speaks pf-serve’s protocol on stdin and stdout, and is started with `args` and then the picked model’s path, from the plugin’s folder. The user lists the models in the plugin’s options: `{ "models": [{ "id": "v1", "name": "My detector", "path": "/abs/model", "revision": "r2", "minScore": 0.8 }] }` (an id of a–z, 0–9, `-` and `_`; an absolute path; `revision` and `minScore` optional, `minScore` from 0.5 to under 1). A new name or minScore applies at once; a new path, revision, launcher or version, or the model’s files changing, stops the program and starts again with nothing remembered of what the old one found. A plugin that is only this starts no host. |
@@ -12072,7 +12069,7 @@ throw Object.assign(new Error("Acme refused the sign-in; sign in again"), { sign
     display: "370 / 1000 credits",
     amount: 370, limit: 1000, unit: "credits", // its own count, when it counts amounts
     model: "opus",              // counts only models whose ids hold this word
-    models: [], notModels: [],  // or exactly these ids, or all but these
+    models: [], notModels: [],  // or exactly these ids, or all but these; with none of the three, a window counts every model but those marked free
     family: "Gemini", pool: "Gemini", // a model's family, and the group sharing its allowance: the card shows a pool's own windows (no model, no family) in place of its models'
     aside: false,               // true: using it up doesn't stop the account
     runsOutAt: "2026-10-05T00:00:00Z", runsOut: 120, // when the soonest credits left are lost, and how many

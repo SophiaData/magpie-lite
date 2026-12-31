@@ -89,7 +89,7 @@ import (
 const firstAttested = "0.1.3891"
 
 // attestRepo is where the attestations are stored and what they must name.
-var attestRepo = "yetone/magpie-releases"
+const attestRepo = "yetone/magpie-releases"
 
 //go:embed attest_root.json
 var attestRootJSON []byte

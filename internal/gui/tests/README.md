@@ -1154,6 +1154,13 @@ computer leaves it folded and the focus on the head, a reload keeps it, a
 click opens it again. zh and en, both engines, 1180 and 390 wide; the
 chevron turns in under 200ms on the strong ease-out curve.
 
+`gateway-draw-once.test.cjs` opens the Gateway page with the settings and the
+models turned off for agents read late, and counts every row put on it: each
+model's once, with its switch as the late answer has it; a switch pressed
+draws itself alone; the page opened again draws no key and no model, and the
+keys only when one was used. Both engines; `MAGPIE_ASSETS` selects older
+assets to see it fail.
+
 `gateway-models-open-steady.test.cjs` opens the Gateway page's folded models,
 with the open list running past the window, in both engines, en and zh, the
 window and magpie web: Connect's head and the models' keep their place and
@@ -1582,6 +1589,11 @@ Chromium and WebKit, in all five languages, at 1100px and 420px.
 `MAGPIE_ASSETS` selects older assets to see it fail; `BROWSER`, `LANGS` and
 `WIDTHS` narrow a run, and `ARTIFACT_DIR` keeps a screenshot of each card.
 
+`sessions-workbuddy-chats.test.cjs` checks that WorkBuddy's chats without a
+project, each in a folder named for the second it began, stand in one group
+before the projects, told by the folder's path (a Windows and a WSL one
+too), and that no other agent's sessions join them.
+
 `sessions-context-line.test.cjs` opens a session's details on the Sessions
 page (liang_yongxiang on Discord): one the gateway sent calls of asks
 `/api/context/session` once, with its first and last, and draws a Context
@@ -1721,6 +1733,12 @@ label with nothing beside it, no row comes in after the tab first showed,
 and the modules that draw General are asked for beside the settings read,
 not after it. English and Chinese, Chromium and WebKit; `MAGPIE_ASSETS`
 selects older assets to see it fail.
+
+`settings-search-once.test.cjs` types in Settings' search and compares the
+whole page after each letter with what a search that keeps nothing draws,
+with rows renamed, added and taken away between letters: the same, in five
+languages. A letter runs one search, and writes only the marks and results
+that change. Chromium and WebKit.
 
 `settings-off-on-order.test.cjs` opens every Settings tab, in the app and
 in magpie web, and reads every segmented control on it (LeiCheng42 on X:
@@ -2664,6 +2682,15 @@ Test says the API it was asked on ("answered via Responses"). No click moves
 the page, nothing has a left-border accent, and every string has its
 Chinese. The API is faked.
 
+`provider-detect-tab.test.cjs` holds the Base URL's tab to the detection
+taken (the owner: a relay's root typed under OpenAI compatible, where only
+Anthropic answered), in Chromium and WebKit, in every language: "Use these"
+moves the tab, its thumb and the URL to an API that answered, and the Save
+carries it as baseAPI; the tab stays when its own API answered, and when one
+saved model alone is asked on another API; an API not found at …/v1 of the
+root typed loses that root. The click moves nothing on the page. The API is
+faked.
+
 `provider-add-test.test.cjs` tests a provider being added, before its Save
 (star_flow_ai on X: a model could be tested only once the provider was saved
 and its form opened again), in Chromium and WebKit, English and Chinese:
@@ -3366,6 +3393,16 @@ plugin's provider (axelburks on Discord): the add row says "Signs in with
 and each added one's row says how many of the provider's accounts are on, or,
 as an error, that none is signed in or none is on. All five languages, 980px
 and 420px, Chromium and WebKit, the API faked.
+
+`search-no-key.test.cjs` checks a plugin's search API that takes no key
+(`key: false`, as one whose keys are typed on the plugin's own page): the add
+row says "no key" in the key field's place, with no Get a key or base URL, the
+picker where it was, Add posts it with no key, one typed for the API picked
+before it not sent along, and its row lists no keys, unless it kept some from
+before. One that asks for an address still
+does, and one that answers with no key can still be given one. All five
+languages, 980px and 420px, Chromium and WebKit, the API faked;
+`MAGPIE_ASSETS` selects older assets to see it fail.
 
 `searcher-pick.test.cjs` checks the Web search section's "Searches for other
 models" row (01huadalang on Discord: pick which provider searches for a model
